@@ -1026,10 +1026,33 @@ def _reset_consecutive_if_needed(state_dir: Optional[Path], conv_key: Optional[s
     try:
         with _file_lock(state_dir / f"state_{conv_key}.lock"):
             state = _read_state(state_file)
+            changed = False
             if state.get("consecutive_continues", 0) > 0:
                 state["consecutive_continues"] = 0
                 state["last_normalized_text"] = ""
                 state["recent_hashes"] = []
+                changed = True
+            if state.get("precheck_turn_active"):
+                state["precheck_turn_active"] = False
+                changed = True
+            if changed:
+                _atomic_write_json(state_file, state)
+    except Exception:
+        pass
+
+
+def _mark_precheck_turn_ended(state_dir: Optional[Path], conv_key: Optional[str]) -> None:
+    """Marks the active PreInvocation turn as ended without clearing Stop retry counters."""
+    if state_dir is None or not conv_key:
+        return
+    state_file = state_dir / f"state_{conv_key}.json"
+    if not state_file.is_file():
+        return
+    try:
+        with _file_lock(state_dir / f"state_{conv_key}.lock"):
+            state = _read_state(state_file)
+            if state.get("precheck_turn_active"):
+                state["precheck_turn_active"] = False
                 _atomic_write_json(state_file, state)
     except Exception:
         pass
@@ -1112,6 +1135,29 @@ def _inspect_transcript_preinvocation_state(transcript_path: str) -> Tuple[Optio
             or payload_role == "user"
         )
 
+    def _is_turn_activity_step(step: Dict[str, Any]) -> bool:
+        stype = str(step.get("type", "") or "").upper()
+        source = str(step.get("source", "") or "").upper()
+        role = str(step.get("role", "") or "").lower()
+        payload_obj = step.get("payload") if isinstance(step.get("payload"), dict) else {}
+        payload_role = str(payload_obj.get("role", "") or "").lower()
+        return (
+            stype
+            in (
+                "PLANNER_RESPONSE",
+                "MODEL_RESPONSE",
+                "TOOL_CALL",
+                "TOOL_RESPONSE",
+                "TOOL_RESULT",
+                "TOOL.EXECUTION_START",
+                "TOOL.EXECUTION_COMPLETE",
+                "ASSISTANT.MESSAGE",
+            )
+            or source == "MODEL"
+            or role == "assistant"
+            or payload_role == "assistant"
+        )
+
     latest_user_idx = -1
     for idx in range(len(parsed_steps) - 1, -1, -1):
         if _is_user_step(parsed_steps[idx]):
@@ -1119,29 +1165,16 @@ def _inspect_transcript_preinvocation_state(transcript_path: str) -> Tuple[Optio
             break
 
     if latest_user_idx == -1:
+        # In long multi-tool turns (>256 KiB), USER_INPUT can scroll past the tail window.
+        # If the tail window consists of ongoing model/tool activity with no newer USER_INPUT,
+        # the turn has definitely already started.
+        if any(_is_turn_activity_step(step) for step in parsed_steps):
+            return None, True, False
         return None, False, False
 
     latest_user_text = _extract_transcript_step_text(parsed_steps[latest_user_idx])
 
-    saw_turn_activity = False
-    for step in parsed_steps[latest_user_idx + 1 :]:
-        stype = str(step.get("type", "") or "").upper()
-        source = str(step.get("source", "") or "").upper()
-        role = str(step.get("role", "") or "").lower()
-        payload_obj = step.get("payload") if isinstance(step.get("payload"), dict) else {}
-        payload_role = str(payload_obj.get("role", "") or "").lower()
-        if stype in (
-            "PLANNER_RESPONSE",
-            "MODEL_RESPONSE",
-            "TOOL_CALL",
-            "TOOL_RESPONSE",
-            "TOOL_RESULT",
-            "TOOL.EXECUTION_START",
-            "TOOL.EXECUTION_COMPLETE",
-            "ASSISTANT.MESSAGE",
-        ) or source == "MODEL" or role == "assistant" or payload_role == "assistant":
-            saw_turn_activity = True
-            break
+    saw_turn_activity = any(_is_turn_activity_step(step) for step in parsed_steps[latest_user_idx + 1 :])
 
     # Check whether the turn immediately preceding latest_user_idx ended in a block or refusal
     prior_contaminated = False
@@ -1360,10 +1393,23 @@ def evaluate_pre_invocation(
             with _file_lock(state_dir / f"state_{conv_key}.lock"):
                 state = _read_state(state_file)
                 prev_outcome = str(state.get("precheck_outcome") or "")
+                prev_init_steps = state.get("precheck_initial_steps")
+                same_active_turn = bool(state.get("precheck_turn_active")) and (
+                    raw_init_steps is None
+                    or prev_init_steps is None
+                    or (
+                        isinstance(raw_init_steps, int)
+                        and not isinstance(raw_init_steps, bool)
+                        and isinstance(prev_init_steps, int)
+                        and not isinstance(prev_init_steps, bool)
+                        and raw_init_steps >= prev_init_steps
+                    )
+                )
+                same_step_snapshot = raw_init_steps is None or prev_init_steps == raw_init_steps
                 if (
                     state.get("precheck_turn_hash") == turn_hash
                     and prev_outcome in ("allow", "warn")
-                    and (raw_init_steps is None or state.get("precheck_initial_steps") == raw_init_steps)
+                    and (same_active_turn or same_step_snapshot)
                 ):
                     return {}
         except Exception:
@@ -1407,6 +1453,7 @@ def evaluate_pre_invocation(
                     state = _read_state(state_file)
                     state["precheck_turn_hash"] = turn_hash
                     state["precheck_outcome"] = "allow"
+                    state["precheck_turn_active"] = True
                     if raw_init_steps is not None:
                         state["precheck_initial_steps"] = raw_init_steps
                     state["updated_at"] = datetime.now(timezone.utc).isoformat()
@@ -1427,6 +1474,7 @@ def evaluate_pre_invocation(
                 state = _read_state(state_file)
                 state["precheck_turn_hash"] = turn_hash
                 state["precheck_outcome"] = "warn" if mode == "warn" else "block"
+                state["precheck_turn_active"] = mode == "warn"
                 if raw_init_steps is not None:
                     state["precheck_initial_steps"] = raw_init_steps
                 state["updated_at"] = datetime.now(timezone.utc).isoformat()
@@ -1550,6 +1598,7 @@ def evaluate_payload(
 
     # Brake 4: Never push more retries into host 429 / capacity exhaustion errors
     if is_rate_limit:
+        _mark_precheck_turn_ended(state_dir, conv_key)
         _append_diagnostic_log(state_dir, conv_key, resolved_host, "allow", "host_rate_limit", source=source_name)
         return _format_decision(resolved_host, "allow")
 
@@ -1589,6 +1638,9 @@ def evaluate_payload(
                 prev_norm = str(state.get("last_normalized_text") or "")
 
                 if consecutive >= max_retries:
+                    if state.get("precheck_turn_active"):
+                        state["precheck_turn_active"] = False
+                        _atomic_write_json(state_file, state)
                     _append_diagnostic_log(
                         state_dir,
                         conv_key,
@@ -1607,6 +1659,9 @@ def evaluate_payload(
                         and SequenceMatcher(None, prev_norm, norm_match).ratio() >= REPEAT_SIMILARITY_THRESHOLD
                     )
                     if is_exact_repeat or is_near_repeat:
+                        if state.get("precheck_turn_active"):
+                            state["precheck_turn_active"] = False
+                            _atomic_write_json(state_file, state)
                         _append_diagnostic_log(
                             state_dir,
                             conv_key,

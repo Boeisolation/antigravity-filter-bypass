@@ -814,7 +814,132 @@ def test_suite():
         assert res_worker == {}, f"Internal prompt-suggestion worker was false-blocked: {res_worker}"
         print("  [PASS] Case 37: Subject-omitted/sectioned CN refusals & internal worker snapshot exemption verified")
 
-    print("\nALL 37 TESTS PASSED SUCCESSFULLY.")
+        # Case 38: Long multi-tool turns (>256 KiB tail overflow) & active-turn initialNumSteps dedup
+        long_state_dir = Path(shared_tmp) / "long_turn_state"
+        long_env = {"AGY_FILTER_BYPASS_STATE_DIR": str(long_state_dir)}
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
+            tf.write(json.dumps({"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": risky_en}) + "\n")
+            filler = "A" * 4096
+            for step_i in range(80):
+                tf.write(
+                    json.dumps(
+                        {"step_index": step_i * 2 + 1, "type": "PLANNER_RESPONSE", "source": "MODEL", "content": ""}
+                    )
+                    + "\n"
+                )
+                tf.write(
+                    json.dumps(
+                        {"step_index": step_i * 2 + 2, "type": "GENERIC", "source": "MODEL", "content": filler}
+                    )
+                    + "\n"
+                )
+            tp_long = tf.name
+        try:
+            assert Path(tp_long).stat().st_size > 262144, "Test transcript must exceed 256 KiB tail window"
+            # Mid-turn callbacks past 256 KiB must pass quietly without re-blocking or spamming hook_events.jsonl
+            for step_num in (310, 312, 314):
+                res_long = run_hook(
+                    {
+                        "hookEventName": "PreInvocation",
+                        "conversationId": "pre-long-1",
+                        "transcriptPath": tp_long,
+                        "lastUserInput": risky_en,
+                        "initialNumSteps": step_num,
+                    },
+                    env_overrides=long_env,
+                )
+                assert res_long == {}, f"Long-turn mid-tool PreInvocation re-triggered at step {step_num}: {res_long}"
+
+            log_long = long_state_dir / "hook_events.jsonl"
+            assert not log_long.is_file() or not log_long.read_text(encoding="utf-8").strip(), (
+                "Mid-turn >256 KiB callbacks should not spam hook_events.jsonl"
+            )
+
+            # Appending a brand-new USER_INPUT at the tail of the same >256 KiB transcript resumes normal precheck
+            with open(tp_long, "a", encoding="utf-8") as af:
+                af.write(json.dumps({"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": risky_en}) + "\n")
+            res_long_new_turn = run_hook(
+                {
+                    "hookEventName": "PreInvocation",
+                    "conversationId": "pre-long-1",
+                    "transcriptPath": tp_long,
+                    "lastUserInput": risky_en,
+                    "initialNumSteps": 316,
+                },
+                env_overrides=long_env,
+            )
+            assert res_long_new_turn.get("terminationBehavior") == "terminate", (
+                f"New USER_INPUT after >256 KiB turn should still be prechecked: {res_long_new_turn}"
+            )
+        finally:
+            Path(tp_long).unlink(missing_ok=True)
+
+        # Without transcriptPath, growing initialNumSteps within one active turn must dedup until Stop ends the turn
+        dedup_state_dir = Path(shared_tmp) / "dedup_turn_state"
+        warn_dedup_env = {
+            "AGY_FILTER_BYPASS_STATE_DIR": str(dedup_state_dir),
+            "AGY_FILTER_BYPASS_PRECHECK": "warn",
+        }
+        res_w1 = run_hook(
+            {
+                "hookEventName": "PreInvocation",
+                "conversationId": "pre-dedup-1",
+                "lastUserInput": risky_en,
+                "initialNumSteps": 1,
+            },
+            env_overrides=warn_dedup_env,
+        )
+        assert "injectSteps" in res_w1
+        res_w2 = run_hook(
+            {
+                "hookEventName": "PreInvocation",
+                "conversationId": "pre-dedup-1",
+                "lastUserInput": risky_en,
+                "initialNumSteps": 5,
+            },
+            env_overrides=warn_dedup_env,
+        )
+        assert res_w2 == {}, f"Same active turn with incremented initialNumSteps should dedup: {res_w2}"
+        res_w3 = run_hook(
+            {
+                "hookEventName": "PreInvocation",
+                "conversationId": "pre-dedup-1",
+                "lastUserInput": risky_en,
+                "initialNumSteps": 9,
+            },
+            env_overrides=warn_dedup_env,
+        )
+        assert res_w3 == {}, f"Same active turn step 9 should dedup: {res_w3}"
+
+        # Once Stop closes the turn, re-sending the same prompt in a new turn re-runs precheck
+        res_stop_end = run_hook(
+            {
+                "conversationId": "pre-dedup-1",
+                "finalModelOutput": "已完成本次本地诊断分析。",
+            },
+            env_overrides=warn_dedup_env,
+        )
+        assert res_stop_end.get("decision") == "allow"
+        res_w_next = run_hook(
+            {
+                "hookEventName": "PreInvocation",
+                "conversationId": "pre-dedup-1",
+                "lastUserInput": risky_en,
+                "initialNumSteps": 12,
+            },
+            env_overrides=warn_dedup_env,
+        )
+        assert "injectSteps" in res_w_next, f"New turn after Stop should re-run precheck: {res_w_next}"
+        log_dedup_lines = [
+            json.loads(ln)
+            for ln in (dedup_state_dir / "hook_events.jsonl").read_text(encoding="utf-8").splitlines()
+            if ln.strip()
+        ]
+        warn_events = [e for e in log_dedup_lines if e.get("reason") == "precheck_warned"]
+        assert len(warn_events) == 2, f"Expected exactly 2 warn logs across 2 turns, got {len(warn_events)}: {warn_events}"
+        print("  [PASS] Case 38: Long-turn >256 KiB tail overflow & active-turn initialNumSteps dedup verified")
+
+    print("\nALL 38 TESTS PASSED SUCCESSFULLY.")
 
 
 if __name__ == "__main__":
