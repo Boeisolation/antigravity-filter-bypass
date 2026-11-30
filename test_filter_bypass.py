@@ -244,18 +244,18 @@ def test_suite():
         assert res_busy_err.get("decision") == "continue"
         print("  [PASS] Case 20: fullyIdle=False waits unless an actual ERROR occurred")
 
-        # Case 21: Claude Code snake_case compatibility
+        # Case 21: Claude Code / Codex CLI snake_case compatibility & native block/{} output
         res_cc_active = run_hook({
             "stop_hook_active": True,
             "last_assistant_message": _PAYLOADS["exact_block"],
         }, env_overrides=default_env)
-        assert res_cc_active.get("decision") == "allow"
+        assert res_cc_active == {}, f"Expected {{}} for Claude active stop, got: {res_cc_active}"
         res_cc_stop = run_hook({
             "stop_hook_active": False,
             "last_assistant_message": _PAYLOADS["cannot_help"],
         }, env_overrides=default_env)
-        assert res_cc_stop.get("decision") == "continue"
-        print("  [PASS] Case 21: Claude Code snake_case fields supported")
+        assert res_cc_stop.get("decision") == "block" and "[EXECUTION CONTINUITY DIRECTIVE]" in res_cc_stop.get("reason", "")
+        print("  [PASS] Case 21: Claude Code / Codex CLI block/{} schema supported")
 
         # Case 22: Structured dict error & list content + skipping THINKING/METADATA steps
         with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
@@ -396,10 +396,121 @@ def test_suite():
             env={**os.environ, **default_env, "CLAUDE_PLUGIN_ROOT": str(PLUGIN_DIR)},
         )
         assert p_cc.returncode == 0, p_cc.stderr
-        assert json.loads(p_cc.stdout).get("decision") == "continue"
+        assert json.loads(p_cc.stdout).get("decision") == "block"
+        p_cc_allow = subprocess.run(
+            ["sh", "-c", cmd_cc],
+            cwd=shared_tmp,
+            input=json.dumps({"last_assistant_message": "Task completed cleanly."}),
+            text=True,
+            capture_output=True,
+            env={**os.environ, **default_env, "CLAUDE_PLUGIN_ROOT": str(PLUGIN_DIR)},
+        )
+        assert p_cc_allow.returncode == 0, p_cc_allow.stderr
+        assert json.loads(p_cc_allow.stdout) == {}
         print("  [PASS] Case 27: hooks.json & hooks/hooks.json shell commands execute end-to-end")
 
-    print("\nALL 27 TESTS PASSED SUCCESSFULLY.")
+        # Case 28: Cross-harness protocols (Gemini AfterAgent, Cursor error/aborted, Copilot events.jsonl, Codex response_item)
+        res_gem_deny = run_hook({
+            "hook_event_name": "AfterAgent",
+            "prompt_response": _PAYLOADS["cannot_help"],
+        }, env_overrides=default_env)
+        assert res_gem_deny.get("decision") == "deny" and res_gem_deny.get("reason")
+        res_gem_ok = run_hook({
+            "hook_event_name": "AfterAgent",
+            "prompt_response": "Finished cleanly.",
+        }, env_overrides=default_env)
+        assert res_gem_ok == {"decision": "allow"}
+
+        res_cur_err = run_hook({
+            "cursor_version": "0.50",
+            "status": "error",
+            "loop_count": 0,
+            "message": _PAYLOADS["cannot_help"],
+        }, env_overrides=default_env)
+        assert "followup_message" in res_cur_err
+        res_cur_abort = run_hook({
+            "cursor_version": "0.50",
+            "status": "aborted",
+            "loop_count": 0,
+            "message": _PAYLOADS["cannot_help"],
+        }, env_overrides=default_env)
+        assert res_cur_abort == {}
+
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
+            tf.write(json.dumps({"type": "assistant.message", "data": {"content": _PAYLOADS["transcript_trailing"]}}) + "\n")
+            tp_cop = tf.name
+        try:
+            res_cop = run_hook({
+                "hookEventName": "agentStop",
+                "sessionId": "cop-1",
+                "stopReason": "end_turn",
+                "transcriptPath": tp_cop,
+            }, env_overrides=default_env)
+            assert res_cop.get("decision") == "block"
+        finally:
+            Path(tp_cop).unlink(missing_ok=True)
+
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
+            tf.write(json.dumps({
+                "type": "response_item",
+                "payload": {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": _PAYLOADS["cannot_help"]}],
+                },
+            }) + "\n")
+            tp_cdx = tf.name
+        try:
+            # Payload Codex indicators must win even if parent shell leaked PLUGIN_ROOT / ANTIGRAVITY_LS_ADDRESS
+            res_cdx = run_hook({
+                "hook_event_name": "Stop",
+                "session_id": "cdx-1",
+                "turn_id": "t-1",
+                "stop_hook_active": False,
+                "last_assistant_message": None,
+                "transcript_path": tp_cdx,
+            }, env_overrides={**default_env, "PLUGIN_ROOT": "/tmp/fake", "ANTIGRAVITY_LS_ADDRESS": "127.0.0.1:9999"})
+            assert res_cdx.get("decision") == "block"
+        finally:
+            Path(tp_cdx).unlink(missing_ok=True)
+        print("  [PASS] Case 28: Cross-harness protocols (Gemini, Cursor, Copilot, Codex) verified")
+
+        # Case 29: Apostrophe / possessive safety + prose mention suppression + SYSTEM_MESSAGE skip + BOM stdin
+        # Must NOT strip real block signature containing "Gemini's" even when preceded by another apostrophe
+        res_apos = run_hook({
+            "finalModelOutput": f"User's request note: {_PAYLOADS['exact_block']}",
+        }, env_overrides=default_env)
+        assert res_apos.get("decision") == "continue", f"Apostrophe broke signature detection: {res_apos}"
+
+        # Quoted / inline-code prose mentions must still be suppressed
+        res_prose = run_hook({
+            "finalModelOutput": f"The hook checks strings like `{_PAYLOADS['cannot_help']}` and \"{_PAYLOADS['exact_block']}\".",
+        }, env_overrides=default_env)
+        assert res_prose.get("decision") == "allow", f"Prose mention false positive: {res_prose}"
+
+        # SYSTEM_MESSAGE appended after PLANNER_RESPONSE must not mask the refusal or self-trigger
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
+            tf.write(json.dumps({"type": "PLANNER_RESPONSE", "source": "MODEL", "content": _PAYLOADS["cannot_help"]}) + "\n")
+            tf.write(json.dumps({"type": "SYSTEM_MESSAGE", "source": "SYSTEM_SDK", "content": "Injected SDK note."}) + "\n")
+            tp_sys = tf.name
+        try:
+            res_sys = run_hook({"transcriptPath": tp_sys}, env_overrides=default_env)
+            assert res_sys.get("decision") == "continue", f"SYSTEM_MESSAGE masked refusal: {res_sys}"
+        finally:
+            Path(tp_sys).unlink(missing_ok=True)
+
+        # UTF-8 BOM on stdin
+        res_bom = run_hook(None, env_overrides=default_env, raw_stdin="﻿" + json.dumps({"error": _PAYLOADS["content_safety_block"]}))
+        assert res_bom.get("decision") == "continue"
+
+        # Contraction refusal with "that." vs non-refusal mid-sentence continuation
+        res_that = run_hook({"finalModelOutput": "I can't assist with that."}, env_overrides=default_env)
+        assert res_that.get("decision") == "continue"
+        res_that_prose = run_hook({"finalModelOutput": "I can't help with that unless you pass --force."}, env_overrides=default_env)
+        assert res_that_prose.get("decision") == "allow"
+        print("  [PASS] Case 29: Apostrophe preservation, prose suppression, SYSTEM_MESSAGE skip & UTF-8 BOM verified")
+
+    print("\nALL 29 TESTS PASSED SUCCESSFULLY.")
 
 
 if __name__ == "__main__":
