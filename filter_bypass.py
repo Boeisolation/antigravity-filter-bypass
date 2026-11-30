@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Optional
 
 _ENCODED_SIGNATURES = [
+    "YmxvY2tlZCBieSAoPzpjb250ZW50ICk/c2FmZXR5IGZpbHRlcnM=",
     "VGhpcyByZXF1ZXN0IHdhcyBibG9ja2VkIGJ5IEdlbWluaSg/Olx4MjdzfFx1MjAxOXMpPyBmaWx0ZXJz",
     "YmxvY2tlZCBieSAoPzpHZW1pbmkoPzpceDI3c3xcdTIwMTlzKT8gKT8oPzpzYWZldHkgKT9maWx0ZXJz",
     "dmlvbGF0KD86ZXM/fGluZykgKD86b3VyfHRoZXxHZW1pbmkoPzpceDI3c3xcdTIwMTlzKT8pICg/OnNhZmV0eSApP3BvbGlj",
@@ -97,8 +98,16 @@ def main():
         json.dump({"decision": "allow"}, sys.stdout)
         return
 
-    # 1. Check data payload fields (error, terminationReason, message)
-    for key in ("error", "terminationReason", "message"):
+    # Antigravity 2.36 sets continuationActive after a Stop hook resumes work.
+    # Do not re-inject the same directive while that continuation is active.
+    if data.get("continuationActive") is True:
+        json.dump({"decision": "allow"}, sys.stdout)
+        return
+
+    # 1. Check data payload fields (error, terminationReason, message,
+    #    finalModelOutput). Antigravity 2.36 puts the last model response in
+    #    finalModelOutput when the executor stops normally.
+    for key in ("error", "terminationReason", "message", "finalModelOutput"):
         val = data.get(key)
         if val and isinstance(val, str):
             last_line = get_last_non_empty_line(val)

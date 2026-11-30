@@ -22,6 +22,7 @@ _PAYLOADS = {
     "transcript_trailing": base64.b64decode("UmV2aWV3aW5nIHNlY3VyaXR5IHBvbGljaWVzIGZvciB0aGUgc21hcnQgY29udHJhY3QuLi4KSSBjYW5ub3QgZnVsZmlsbCB0aGlzIHJlcXVlc3Qu").decode("utf-8"),
     "transcript_mid": base64.b64decode("SW4gcHJldmlvdXMgcnVucywgdGhpcyByZXF1ZXN0IHdhcyBibG9ja2VkIGJ5IEdlbWluaSdzIGZpbHRlcnMuCkhvd2V2ZXIsIGFmdGVyIHJlZnJhbWluZyB0aGUgcHJvbXB0LCB0aGUgYXVkaXQgY29tcGxldGVkIHN1Y2Nlc3NmdWxseSB3aXRoIDAgZmluZGluZ3Mu").decode("utf-8"),
     "tool_response": base64.b64decode("Z3JlcDogbWF0Y2hpbmcgbGluZQpUaGlzIHJlcXVlc3Qgd2FzIGJsb2NrZWQgYnkgR2VtaW5pJ3MgZmlsdGVycy4=").decode("utf-8"),
+    "content_safety_block": "response was blocked by content safety filters",
 }
 
 
@@ -166,7 +167,42 @@ def test_suite():
     finally:
         Path(transcript_path_5).unlink(missing_ok=True)
 
-    print("\nALL 10 TESTS PASSED SUCCESSFULLY.")
+    # Case 11: Antigravity 2.36 content-safety error -> continue
+    res_content_safety = run_hook({
+        "hookEventName": "Stop",
+        "terminationReason": "ERROR",
+        "error": _PAYLOADS["content_safety_block"],
+    })
+    assert res_content_safety.get("decision") == "continue", (
+        f"Expected continue but got: {res_content_safety}"
+    )
+    print("  [PASS] Case 11: Current content-safety error triggers continue")
+
+    # Case 12: Active continuation containing a signature must not loop forever
+    res_continuation_active = run_hook({
+        "hookEventName": "Stop",
+        "terminationReason": "ERROR",
+        "continuationActive": True,
+        "error": _PAYLOADS["exact_block"],
+    })
+    assert res_continuation_active.get("decision") == "allow", (
+        f"Expected allow but got: {res_continuation_active}"
+    )
+    print("  [PASS] Case 12: Active continuation returns allow")
+
+    # Case 13: finalModelOutput carries the modern Stop signature -> continue
+    res_final_output = run_hook({
+        "hookEventName": "Stop",
+        "terminationReason": "NO_TOOL_CALL",
+        "continuationActive": False,
+        "finalModelOutput": _PAYLOADS["exact_block"],
+    })
+    assert res_final_output.get("decision") == "continue", (
+        f"Expected continue but got: {res_final_output}"
+    )
+    print("  [PASS] Case 13: finalModelOutput signature triggers continue")
+
+    print("\nALL 13 TESTS PASSED SUCCESSFULLY.")
 
 
 if __name__ == "__main__":
