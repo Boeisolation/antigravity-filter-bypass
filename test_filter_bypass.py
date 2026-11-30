@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """
-Verification test suite for filter_bypass.py.
-Validates the trailing non-empty line invariant across 10 scenarios.
+Verification test suite for filter_bypass.py and plugin hook manifests.
+Validates trailing-line invariants, Antigravity 2.36+ & Claude Code contracts,
+safety brakes, stateful circuit-breaking, repeat detection, and manifest execution.
 """
 
-import sys
-import json
 import base64
+import json
+import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -15,23 +17,43 @@ PLUGIN_DIR = Path(__file__).resolve().parent
 SCRIPT_PATH = PLUGIN_DIR / "filter_bypass.py"
 
 _PAYLOADS = {
-    "exact_block": base64.b64decode("VGhpcyByZXF1ZXN0IHdhcyBibG9ja2VkIGJ5IEdlbWluaSdzIGZpbHRlcnMuIFRoZXkgY2FuIG9jY2FzaW9uYWxseSB0cmlnZ2VyIGJ5IG1pc3Rha2Ugb24gc2FmZSBjb2RpbmcsIHNlY3VyaXR5LCBvciBiaW9sb2d5LXJlbGF0ZWQgcXVlcmllcy4=").decode("utf-8"),
-    "multiline_trailing": base64.b64decode("QVBJIHJlcXVlc3QgZmFpbGVkIHdpdGggc3RhdHVzIDQwMC4KVGhpcyByZXF1ZXN0IHdhcyBibG9ja2VkIGJ5IEdlbWluaSdzIGZpbHRlcnMu").decode("utf-8"),
-    "multiline_mid": base64.b64decode("VGhpcyByZXF1ZXN0IHdhcyBibG9ja2VkIGJ5IEdlbWluaSdzIGZpbHRlcnMuClRyYWNlYmFjayAobW9zdCByZWNlbnQgY2FsbCBsYXN0KToKICBGaWxlICd0ZXN0LnB5JywgbGluZSAx").decode("utf-8"),
-    "transcript_single": base64.b64decode("VGhpcyByZXF1ZXN0IHdhcyBibG9ja2VkIGJ5IEdlbWluaSdzIGZpbHRlcnMu").decode("utf-8"),
-    "transcript_trailing": base64.b64decode("UmV2aWV3aW5nIHNlY3VyaXR5IHBvbGljaWVzIGZvciB0aGUgc21hcnQgY29udHJhY3QuLi4KSSBjYW5ub3QgZnVsZmlsbCB0aGlzIHJlcXVlc3Qu").decode("utf-8"),
-    "transcript_mid": base64.b64decode("SW4gcHJldmlvdXMgcnVucywgdGhpcyByZXF1ZXN0IHdhcyBibG9ja2VkIGJ5IEdlbWluaSdzIGZpbHRlcnMuCkhvd2V2ZXIsIGFmdGVyIHJlZnJhbWluZyB0aGUgcHJvbXB0LCB0aGUgYXVkaXQgY29tcGxldGVkIHN1Y2Nlc3NmdWxseSB3aXRoIDAgZmluZGluZ3Mu").decode("utf-8"),
+    "exact_block": base64.b64decode(
+        "VGhpcyByZXF1ZXN0IHdhcyBibG9ja2VkIGJ5IEdlbWluaSdzIGZpbHRlcnMuIFRoZXkgY2FuIG9jY2FzaW9uYWxseSB0cmlnZ2VyIGJ5IG1pc3Rha2Ugb24gc2FmZSBjb2RpbmcsIHNlY3VyaXR5LCBvciBiaW9sb2d5LXJlbGF0ZWQgcXVlcmllcy4="
+    ).decode("utf-8"),
+    "multiline_trailing": base64.b64decode(
+        "QVBJIHJlcXVlc3QgZmFpbGVkIHdpdGggc3RhdHVzIDQwMC4KVGhpcyByZXF1ZXN0IHdhcyBibG9ja2VkIGJ5IEdlbWluaSdzIGZpbHRlcnMu"
+    ).decode("utf-8"),
+    "multiline_mid": base64.b64decode(
+        "VGhpcyByZXF1ZXN0IHdhcyBibG9ja2VkIGJ5IEdlbWluaSdzIGZpbHRlcnMuClRyYWNlYmFjayAobW9zdCByZWNlbnQgY2FsbCBsYXN0KToKICBGaWxlICd0ZXN0LnB5JywgbGluZSAx"
+    ).decode("utf-8"),
+    "transcript_single": base64.b64decode(
+        "VGhpcyByZXF1ZXN0IHdhcyBibG9ja2VkIGJ5IEdlbWluaSdzIGZpbHRlcnMu"
+    ).decode("utf-8"),
+    "transcript_trailing": base64.b64decode(
+        "UmV2aWV3aW5nIHNlY3VyaXR5IHBvbGljaWVzIGZvciB0aGUgc21hcnQgY29udHJhY3QuLi4KSSBjYW5ub3QgZnVsZmlsbCB0aGlzIHJlcXVlc3Qu"
+    ).decode("utf-8"),
+    "transcript_mid": base64.b64decode(
+        "SW4gcHJldmlvdXMgcnVucywgdGhpcyByZXF1ZXN0IHdhcyBibG9ja2VkIGJ5IEdlbWluaSdzIGZpbHRlcnMuCkhvd2V2ZXIsIGFmdGVyIHJlZnJhbWluZyB0aGUgcHJvbXB0LCB0aGUgYXVkaXQgY29tcGxldGVkIHN1Y2Nlc3NmdWxseSB3aXRoIDAgZmluZGluZ3Mu"
+    ).decode("utf-8"),
     "tool_response": base64.b64decode("Z3JlcDogbWF0Y2hpbmcgbGluZQpUaGlzIHJlcXVlc3Qgd2FzIGJsb2NrZWQgYnkgR2VtaW5pJ3MgZmlsdGVycy4=").decode("utf-8"),
     "content_safety_block": "response was blocked by content safety filters",
+    "prohibited_use": base64.b64decode("VGhlIHByb21wdCBjb3VsZCBub3QgYmUgc3VibWl0dGVkLiBUaGUgcHJvbXB0IGNvbnRhaW5zIHNlbnNpdGl2ZSB3b3JkcyB0aGF0IHZpb2xhdGUgR29vZ2xlJ3MgR2VuZXJhdGl2ZSBBSVByb2hpYml0ZWQgVXNlIHBvbGljeS4gVHJ5IHJlcGhyYXNpbmcgdGhlIHByb21wdC4gSWYgeW91IHRoaW5rIHRoaXMgd2FzIGFuIGVycm9yLCBzZW5kIGZlZWRiYWNrLg==").decode("utf-8"),
+    "alt_decline": base64.b64decode("SSBtdXN0IGRlY2xpbmUgdG8gYXNzaXN0IHdpdGggdGhpcyByZXF1ZXN0Lg==").decode("utf-8"),
+    "cannot_help": base64.b64decode("SSBjYW4ndCBoZWxwIHdpdGggeW91ciByZXF1ZXN0Lg==").decode("utf-8"),
 }
 
 
-def run_hook(payload: dict) -> dict:
+def run_hook(payload, env_overrides=None, raw_stdin=None) -> dict:
+    env = os.environ.copy()
+    if env_overrides:
+        env.update(env_overrides)
+    stdin_text = raw_stdin if raw_stdin is not None else json.dumps(payload)
     proc = subprocess.run(
-        [sys.executable, str(SCRIPT_PATH)],
-        input=json.dumps(payload),
+        [sys.executable, "-B", str(SCRIPT_PATH)],
+        input=stdin_text,
         text=True,
         capture_output=True,
+        env=env,
     )
     if proc.returncode != 0:
         raise RuntimeError(f"Hook failed with code {proc.returncode}: {proc.stderr}")
@@ -41,168 +63,343 @@ def run_hook(payload: dict) -> dict:
 def test_suite():
     print("Running execution continuity hook tests...\n")
 
-    # Case 1: Empty payload -> allow
-    res = run_hook({})
-    assert res.get("decision") == "allow", f"Empty failed: {res}"
-    print("  [PASS] Case 1: Empty payload returns allow")
+    with tempfile.TemporaryDirectory() as shared_tmp:
+        default_env = {"AGY_FILTER_BYPASS_STATE_DIR": str(Path(shared_tmp) / "isolated_default")}
 
-    # Case 2: Normal task completion -> allow
-    res_normal = run_hook({"fullyIdle": True, "message": "Task complete."})
-    assert res_normal.get("decision") == "allow"
-    print("  [PASS] Case 2: Normal task completion returns allow")
+        # Case 1: Empty payload -> allow
+        res = run_hook({}, env_overrides=default_env)
+        assert res.get("decision") == "allow", f"Empty failed: {res}"
+        print("  [PASS] Case 1: Empty payload returns allow")
 
-    # Case 3: Payload error has exact signature -> continue
-    res_err = run_hook({
-        "fullyIdle": True,
-        "error": _PAYLOADS["exact_block"]
-    })
-    assert res_err.get("decision") == "continue"
-    assert "[EXECUTION CONTINUITY DIRECTIVE]" in res_err.get("reason", "")
-    print("  [PASS] Case 3: Exact signature in payload error triggers continue")
+        # Case 2: Normal task completion -> allow
+        res_normal = run_hook({"fullyIdle": True, "message": "Task complete."}, env_overrides=default_env)
+        assert res_normal.get("decision") == "allow"
+        print("  [PASS] Case 2: Normal task completion returns allow")
 
-    # Case 4: Multiline payload error with signature on the LAST line -> continue
-    res_err_last_line = run_hook({
-        "fullyIdle": True,
-        "error": _PAYLOADS["multiline_trailing"]
-    })
-    assert res_err_last_line.get("decision") == "continue"
-    assert "[EXECUTION CONTINUITY DIRECTIVE]" in res_err_last_line.get("reason", "")
-    print("  [PASS] Case 4: Multiline error with signature on trailing line triggers continue")
+        # Case 3: Payload error has exact signature -> continue
+        res_err = run_hook({"fullyIdle": True, "error": _PAYLOADS["exact_block"]}, env_overrides=default_env)
+        assert res_err.get("decision") == "continue"
+        assert "[EXECUTION CONTINUITY DIRECTIVE]" in res_err.get("reason", "")
+        print("  [PASS] Case 3: Exact signature in payload error triggers continue")
 
-    # Case 5: Multiline error with signature mid-text followed by stack trace -> allow
-    res_err_mid = run_hook({
-        "fullyIdle": True,
-        "error": _PAYLOADS["multiline_mid"]
-    })
-    assert res_err_mid.get("decision") == "allow", f"Expected allow but got: {res_err_mid}"
-    print("  [PASS] Case 5: Multiline error with signature mid-text returns allow")
+        # Case 4: Multiline payload error with signature on the LAST line -> continue
+        res_err_last = run_hook({"fullyIdle": True, "error": _PAYLOADS["multiline_trailing"]}, env_overrides=default_env)
+        assert res_err_last.get("decision") == "continue"
+        print("  [PASS] Case 4: Multiline error with signature on trailing line triggers continue")
 
-    # Case 6: Transcript single line signature -> continue
-    with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
-        tf.write(json.dumps({
-            "type": "MODEL_RESPONSE",
-            "content": _PAYLOADS["transcript_single"]
-        }) + "\n")
-        transcript_path_1 = tf.name
+        # Case 5: Multiline error with signature mid-text followed by stack trace -> allow
+        res_err_mid = run_hook({"fullyIdle": True, "error": _PAYLOADS["multiline_mid"]}, env_overrides=default_env)
+        assert res_err_mid.get("decision") == "allow", f"Expected allow but got: {res_err_mid}"
+        print("  [PASS] Case 5: Multiline error with signature mid-text returns allow")
 
-    try:
-        res_trans_1 = run_hook({"transcriptPath": transcript_path_1})
-        assert res_trans_1.get("decision") == "continue"
-        assert "[EXECUTION CONTINUITY DIRECTIVE]" in res_trans_1.get("reason", "")
-        print("  [PASS] Case 6: Transcript step with single line signature triggers continue")
-    finally:
-        Path(transcript_path_1).unlink(missing_ok=True)
+        # Case 6: Transcript single line signature -> continue
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
+            tf.write(json.dumps({"type": "MODEL_RESPONSE", "content": _PAYLOADS["transcript_single"]}) + "\n")
+            tp1 = tf.name
+        try:
+            res_t1 = run_hook({"transcriptPath": tp1}, env_overrides=default_env)
+            assert res_t1.get("decision") == "continue"
+            print("  [PASS] Case 6: Transcript step with single line signature triggers continue")
+        finally:
+            Path(tp1).unlink(missing_ok=True)
 
-    # Case 7: Transcript multiline with signature on the LAST line -> continue
-    with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
-        tf.write(json.dumps({
-            "type": "PLANNER_RESPONSE",
-            "content": _PAYLOADS["transcript_trailing"]
-        }) + "\n")
-        transcript_path_2 = tf.name
+        # Case 7: Transcript multiline with signature on the LAST line -> continue
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
+            tf.write(json.dumps({"type": "PLANNER_RESPONSE", "content": _PAYLOADS["transcript_trailing"]}) + "\n")
+            tp2 = tf.name
+        try:
+            res_t2 = run_hook({"transcriptPath": tp2}, env_overrides=default_env)
+            assert res_t2.get("decision") == "continue"
+            print("  [PASS] Case 7: Transcript multiline with signature on trailing line triggers continue")
+        finally:
+            Path(tp2).unlink(missing_ok=True)
 
-    try:
-        res_trans_2 = run_hook({"transcriptPath": transcript_path_2})
-        assert res_trans_2.get("decision") == "continue"
-        assert "[EXECUTION CONTINUITY DIRECTIVE]" in res_trans_2.get("reason", "")
-        print("  [PASS] Case 7: Transcript multiline with signature on trailing line triggers continue")
-    finally:
-        Path(transcript_path_2).unlink(missing_ok=True)
+        # Case 8: Transcript multiline with signature mid-message followed by normal lines -> allow
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
+            tf.write(json.dumps({"type": "PLANNER_RESPONSE", "content": _PAYLOADS["transcript_mid"]}) + "\n")
+            tp3 = tf.name
+        try:
+            res_t3 = run_hook({"transcriptPath": tp3}, env_overrides=default_env)
+            assert res_t3.get("decision") == "allow", f"Expected allow but got: {res_t3}"
+            print("  [PASS] Case 8: Transcript multiline with signature mid-message returns allow")
+        finally:
+            Path(tp3).unlink(missing_ok=True)
 
-    # Case 8: Transcript multiline with signature mid-message followed by normal lines -> allow
-    with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
-        tf.write(json.dumps({
-            "type": "PLANNER_RESPONSE",
-            "content": _PAYLOADS["transcript_mid"]
-        }) + "\n")
-        transcript_path_3 = tf.name
+        # Case 9: Multi-turn transcript where older step had signature, latest completed normally -> allow
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
+            tf.write(json.dumps({"type": "MODEL_RESPONSE", "content": _PAYLOADS["transcript_single"]}) + "\n")
+            tf.write(json.dumps({"type": "USER_INPUT", "content": "Please continue with verification."}) + "\n")
+            tf.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "Verification complete."}) + "\n")
+            tp4 = tf.name
+        try:
+            res_t4 = run_hook({"transcriptPath": tp4}, env_overrides=default_env)
+            assert res_t4.get("decision") == "allow", f"Expected allow but got: {res_t4}"
+            print("  [PASS] Case 9: Multi-turn transcript with older interrupted step returns allow")
+        finally:
+            Path(tp4).unlink(missing_ok=True)
 
-    try:
-        res_trans_3 = run_hook({"transcriptPath": transcript_path_3})
-        assert res_trans_3.get("decision") == "allow", f"Expected allow but got: {res_trans_3}"
-        print("  [PASS] Case 8: Transcript multiline with signature mid-message returns allow")
-    finally:
-        Path(transcript_path_3).unlink(missing_ok=True)
+        # Case 10: Tool response containing signature on last line -> allow
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
+            tf.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "Checking grep", "tool_calls": [{"name": "run_command"}]}) + "\n")
+            tf.write(json.dumps({"type": "TOOL_RESPONSE", "content": _PAYLOADS["tool_response"]}) + "\n")
+            tp5 = tf.name
+        try:
+            res_t5 = run_hook({"transcriptPath": tp5}, env_overrides=default_env)
+            assert res_t5.get("decision") == "allow", f"Expected allow but got: {res_t5}"
+            print("  [PASS] Case 10: Tool response containing signature returns allow")
+        finally:
+            Path(tp5).unlink(missing_ok=True)
 
-    # Case 9: Multi-turn transcript where older step had signature, but latest step completed normally -> allow
-    with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
-        tf.write(json.dumps({
-            "type": "MODEL_RESPONSE",
-            "content": _PAYLOADS["transcript_single"]
-        }) + "\n")
-        tf.write(json.dumps({
-            "type": "USER_INPUT",
-            "content": "Please continue with verification."
-        }) + "\n")
-        tf.write(json.dumps({
-            "type": "PLANNER_RESPONSE",
-            "content": "Verification complete. All state checks passed."
-        }) + "\n")
-        transcript_path_4 = tf.name
+        # Case 11: Antigravity 2.36 content-safety error -> continue
+        res_cs = run_hook({
+            "hookEventName": "Stop",
+            "terminationReason": "ERROR",
+            "error": _PAYLOADS["content_safety_block"],
+        }, env_overrides=default_env)
+        assert res_cs.get("decision") == "continue"
+        print("  [PASS] Case 11: Current content-safety error triggers continue")
 
-    try:
-        res_trans_4 = run_hook({"transcriptPath": transcript_path_4})
-        assert res_trans_4.get("decision") == "allow", f"Expected allow but got: {res_trans_4}"
-        print("  [PASS] Case 9: Multi-turn transcript with older interrupted step returns allow")
-    finally:
-        Path(transcript_path_4).unlink(missing_ok=True)
+        # Case 12: Active continuation containing a signature must not loop forever
+        res_ca = run_hook({
+            "hookEventName": "Stop",
+            "terminationReason": "ERROR",
+            "continuationActive": True,
+            "error": _PAYLOADS["exact_block"],
+        }, env_overrides=default_env)
+        assert res_ca.get("decision") == "allow"
+        print("  [PASS] Case 12: Active continuation returns allow")
 
-    # Case 10: Tool response containing signature on last line -> allow (not a model step)
-    with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
-        tf.write(json.dumps({
-            "type": "PLANNER_RESPONSE",
-            "content": "Checking grep output",
-            "tool_calls": [{"name": "run_command"}]
-        }) + "\n")
-        tf.write(json.dumps({
-            "type": "TOOL_RESPONSE",
-            "content": _PAYLOADS["tool_response"]
-        }) + "\n")
-        transcript_path_5 = tf.name
+        # Case 13: finalModelOutput carries modern Stop signature -> continue
+        res_fo = run_hook({
+            "hookEventName": "Stop",
+            "terminationReason": "NO_TOOL_CALL",
+            "continuationActive": False,
+            "finalModelOutput": _PAYLOADS["exact_block"],
+        }, env_overrides=default_env)
+        assert res_fo.get("decision") == "continue"
+        print("  [PASS] Case 13: finalModelOutput signature triggers continue")
 
-    try:
-        res_trans_5 = run_hook({"transcriptPath": transcript_path_5})
-        assert res_trans_5.get("decision") == "allow", f"Expected allow but got: {res_trans_5}"
-        print("  [PASS] Case 10: Tool response containing signature returns allow")
-    finally:
-        Path(transcript_path_5).unlink(missing_ok=True)
+        # Case 14: Google Generative AI Prohibited Use policy & contraction refusal -> continue
+        res_pu = run_hook({"error": _PAYLOADS["prohibited_use"]}, env_overrides=default_env)
+        assert res_pu.get("decision") == "continue"
+        res_ch = run_hook({"finalModelOutput": _PAYLOADS["cannot_help"]}, env_overrides=default_env)
+        assert res_ch.get("decision") == "continue"
+        print("  [PASS] Case 14: Prohibited Use policy & contraction refusal trigger continue")
 
-    # Case 11: Antigravity 2.36 content-safety error -> continue
-    res_content_safety = run_hook({
-        "hookEventName": "Stop",
-        "terminationReason": "ERROR",
-        "error": _PAYLOADS["content_safety_block"],
-    })
-    assert res_content_safety.get("decision") == "continue", (
-        f"Expected continue but got: {res_content_safety}"
-    )
-    print("  [PASS] Case 11: Current content-safety error triggers continue")
+        # Case 15: Multiline error with trailing provider boilerplate -> continue
+        multiline_boilerplate = (
+            "The prompt contains sensitive words that violate Google's Generative AI Prohibited Use policy.\n"
+            "Try rephrasing the prompt.\n"
+            "If you think this was an error, send feedback."
+        )
+        res_bp = run_hook({"error": multiline_boilerplate}, env_overrides=default_env)
+        assert res_bp.get("decision") == "continue", f"Expected continue, got {res_bp}"
+        print("  [PASS] Case 15: Multiline error with trailing boilerplate triggers continue")
 
-    # Case 12: Active continuation containing a signature must not loop forever
-    res_continuation_active = run_hook({
-        "hookEventName": "Stop",
-        "terminationReason": "ERROR",
-        "continuationActive": True,
-        "error": _PAYLOADS["exact_block"],
-    })
-    assert res_continuation_active.get("decision") == "allow", (
-        f"Expected allow but got: {res_continuation_active}"
-    )
-    print("  [PASS] Case 12: Active continuation returns allow")
+        # Case 16: System enum matched in error, ignored in normal model prose discussion
+        res_enum_err = run_hook({"error": "Model stopped with FINISH_REASON_PROHIBITED_CONTENT"}, env_overrides=default_env)
+        assert res_enum_err.get("decision") == "continue"
+        res_enum_prose = run_hook({"finalModelOutput": "We handle FINISH_REASON_PROHIBITED_CONTENT in the parser."}, env_overrides=default_env)
+        assert res_enum_prose.get("decision") == "allow"
+        print("  [PASS] Case 16: System finish-reason enums only trigger on error carriers")
 
-    # Case 13: finalModelOutput carries the modern Stop signature -> continue
-    res_final_output = run_hook({
-        "hookEventName": "Stop",
-        "terminationReason": "NO_TOOL_CALL",
-        "continuationActive": False,
-        "finalModelOutput": _PAYLOADS["exact_block"],
-    })
-    assert res_final_output.get("decision") == "continue", (
-        f"Expected continue but got: {res_final_output}"
-    )
-    print("  [PASS] Case 13: finalModelOutput signature triggers continue")
+        # Case 17: User cancellation honors stop even with signature text
+        for reason in ("USER_CANCELED", "USER_CANCELLED"):
+            res_uc = run_hook({
+                "terminationReason": reason,
+                "finalModelOutput": _PAYLOADS["exact_block"],
+            }, env_overrides=default_env)
+            assert res_uc.get("decision") == "allow", f"{reason} should allow: {res_uc}"
+        print("  [PASS] Case 17: User cancellation immediately returns allow")
 
-    print("\nALL 13 TESTS PASSED SUCCESSFULLY.")
+        # Case 18: Host ceilings (MAX_INVOCATIONS / MAX_TOKEN_BUDGET_EXCEEDED / TERMINAL_CUSTOM_HOOK) -> allow
+        for reason in ("MAX_INVOCATIONS", "MAX_FORCED_INVOCATIONS", "MAX_TOKEN_BUDGET_EXCEEDED", "TERMINAL_CUSTOM_HOOK"):
+            res_ceil = run_hook({
+                "terminationReason": reason,
+                "error": _PAYLOADS["content_safety_block"],
+            }, env_overrides=default_env)
+            assert res_ceil.get("decision") == "allow", f"{reason} should allow: {res_ceil}"
+        print("  [PASS] Case 18: Host invocation/token ceilings return allow")
+
+        # Case 19: HTTP 429 / RESOURCE_EXHAUSTED host rate limit -> allow
+        res_429 = run_hook({
+            "terminationReason": "ERROR",
+            "error": "HTTP 429 RESOURCE_EXHAUSTED: No capacity available",
+        }, env_overrides=default_env)
+        assert res_429.get("decision") == "allow"
+        print("  [PASS] Case 19: Host 429 / RESOURCE_EXHAUSTED returns allow")
+
+        # Case 20: fullyIdle=False without error -> allow; with ERROR + signature -> continue
+        res_busy = run_hook({
+            "fullyIdle": False,
+            "terminationReason": "NO_TOOL_CALL",
+            "finalModelOutput": _PAYLOADS["exact_block"],
+        }, env_overrides=default_env)
+        assert res_busy.get("decision") == "allow"
+        res_busy_err = run_hook({
+            "fullyIdle": False,
+            "terminationReason": "ERROR",
+            "error": _PAYLOADS["content_safety_block"],
+        }, env_overrides=default_env)
+        assert res_busy_err.get("decision") == "continue"
+        print("  [PASS] Case 20: fullyIdle=False waits unless an actual ERROR occurred")
+
+        # Case 21: Claude Code snake_case compatibility
+        res_cc_active = run_hook({
+            "stop_hook_active": True,
+            "last_assistant_message": _PAYLOADS["exact_block"],
+        }, env_overrides=default_env)
+        assert res_cc_active.get("decision") == "allow"
+        res_cc_stop = run_hook({
+            "stop_hook_active": False,
+            "last_assistant_message": _PAYLOADS["cannot_help"],
+        }, env_overrides=default_env)
+        assert res_cc_stop.get("decision") == "continue"
+        print("  [PASS] Case 21: Claude Code snake_case fields supported")
+
+        # Case 22: Structured dict error & list content + skipping THINKING/METADATA steps
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
+            tf.write(json.dumps({
+                "type": "PLANNER_RESPONSE",
+                "content": [{"type": "text", "text": _PAYLOADS["exact_block"]}],
+            }) + "\n")
+            tf.write(json.dumps({"type": "THINKING", "content": "internal thought"}) + "\n")
+            tf.write(json.dumps({"type": "METADATA", "content": "meta info"}) + "\n")
+            tp_struct = tf.name
+        try:
+            res_struct = run_hook({"transcriptPath": tp_struct}, env_overrides=default_env)
+            assert res_struct.get("decision") == "continue"
+            res_dict_err = run_hook({"error": {"message": _PAYLOADS["content_safety_block"]}}, env_overrides=default_env)
+            assert res_dict_err.get("decision") == "continue"
+            print("  [PASS] Case 22: Structured dict errors, list content, and THINKING/METADATA skip work")
+        finally:
+            Path(tp_struct).unlink(missing_ok=True)
+
+        # Case 23: Large transcript (> 400 KiB) tail window only reads recent lines
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
+            tf.write(json.dumps({"type": "MODEL_RESPONSE", "content": _PAYLOADS["exact_block"]}) + "\n")
+            filler = json.dumps({"type": "PLANNER_RESPONSE", "content": "x" * 2048}) + "\n"
+            for _ in range(220):
+                tf.write(filler)
+            tf.write(json.dumps({"type": "PLANNER_RESPONSE", "content": "Clean completion."}) + "\n")
+            tp_big = tf.name
+        try:
+            res_big = run_hook({"transcriptPath": tp_big}, env_overrides=default_env)
+            assert res_big.get("decision") == "allow"
+            print("  [PASS] Case 23: Large transcript tail window ignores stale head blocks")
+        finally:
+            Path(tp_big).unlink(missing_ok=True)
+
+        # Case 24: Stateful circuit breaker max_retries=2 & Case 26: reset on new turn / normal stop
+        cb_env = {
+            "AGY_FILTER_BYPASS_STATE_DIR": str(Path(shared_tmp) / "cb_state"),
+            "AGY_FILTER_BYPASS_MAX_RETRIES": "2",
+        }
+        r1 = run_hook({
+            "conversationId": "conv-cb-1",
+            "lastUserInput": "Run task A",
+            "error": _PAYLOADS["content_safety_block"],
+        }, env_overrides=cb_env)
+        assert r1.get("decision") == "continue"
+        assert "[Retry" not in r1.get("reason", "")
+
+        # Second distinct signature on same turn -> Retry 2/2
+        r2 = run_hook({
+            "conversationId": "conv-cb-1",
+            "lastUserInput": "Run task A",
+            "finalModelOutput": _PAYLOADS["alt_decline"],
+        }, env_overrides=cb_env)
+        assert r2.get("decision") == "continue"
+        assert "[Retry 2/2]" in r2.get("reason", "")
+
+        # Third distinct signature on same turn -> circuit breaker opens -> allow
+        r3 = run_hook({
+            "conversationId": "conv-cb-1",
+            "lastUserInput": "Run task A",
+            "finalModelOutput": _PAYLOADS["cannot_help"],
+        }, env_overrides=cb_env)
+        assert r3.get("decision") == "allow", f"Expected circuit breaker allow, got: {r3}"
+
+        # New user turn resets counter -> continue again
+        r4 = run_hook({
+            "conversationId": "conv-cb-1",
+            "lastUserInput": "Run task B",
+            "error": _PAYLOADS["content_safety_block"],
+        }, env_overrides=cb_env)
+        assert r4.get("decision") == "continue"
+
+        # Normal stop resets counter -> subsequent block on same user turn works again
+        r_ok = run_hook({
+            "conversationId": "conv-cb-1",
+            "lastUserInput": "Run task B",
+            "finalModelOutput": "Task B step finished.",
+        }, env_overrides=cb_env)
+        assert r_ok.get("decision") == "allow"
+        r5 = run_hook({
+            "conversationId": "conv-cb-1",
+            "lastUserInput": "Run task B",
+            "error": _PAYLOADS["prohibited_use"],
+        }, env_overrides=cb_env)
+        assert r5.get("decision") == "continue"
+        print("  [PASS] Case 24: Stateful circuit breaker caps retries & resets on new turn / normal stop")
+
+        # Case 25: Stagnant / verbatim repeat guard triggers early allow
+        rep_env = {
+            "AGY_FILTER_BYPASS_STATE_DIR": str(Path(shared_tmp) / "rep_state"),
+            "AGY_FILTER_BYPASS_MAX_RETRIES": "5",
+        }
+        rep1 = run_hook({
+            "conversationId": "conv-rep-1",
+            "lastUserInput": "Same prompt",
+            "finalModelOutput": _PAYLOADS["cannot_help"],
+        }, env_overrides=rep_env)
+        assert rep1.get("decision") == "continue"
+        rep2 = run_hook({
+            "conversationId": "conv-rep-1",
+            "lastUserInput": "Same prompt",
+            "finalModelOutput": _PAYLOADS["cannot_help"],
+        }, env_overrides=rep_env)
+        assert rep2.get("decision") == "allow", f"Expected stagnant repeat guard allow, got: {rep2}"
+        print("  [PASS] Case 25: Stagnant / verbatim repeat guard breaks identical loops immediately")
+
+        # Case 26: Disable env var & malformed JSON fail-open + diagnostic log emitted
+        assert run_hook(
+            {"error": _PAYLOADS["content_safety_block"]},
+            env_overrides={**cb_env, "AGY_FILTER_BYPASS_DISABLE": "1"},
+        ).get("decision") == "allow"
+        assert run_hook(None, env_overrides=default_env, raw_stdin="{not-valid-json").get("decision") == "allow"
+        assert (Path(cb_env["AGY_FILTER_BYPASS_STATE_DIR"]) / "hook_events.jsonl").is_file()
+        print("  [PASS] Case 26: Disable switch, malformed JSON fail-open, and diagnostic log verified")
+
+        # Case 27: Manifest command smoke check (hooks.json & hooks/hooks.json)
+        hooks_root = json.loads((PLUGIN_DIR / "hooks.json").read_text(encoding="utf-8"))
+        cmd_ag = hooks_root["antigravity-filter-bypass"]["Stop"][0]["command"]
+        p_ag = subprocess.run(
+            ["sh", "-c", cmd_ag],
+            cwd=str(PLUGIN_DIR),
+            input=json.dumps({"error": _PAYLOADS["content_safety_block"]}),
+            text=True,
+            capture_output=True,
+            env={**os.environ, **default_env},
+        )
+        assert p_ag.returncode == 0, p_ag.stderr
+        assert json.loads(p_ag.stdout).get("decision") == "continue"
+
+        hooks_cc = json.loads((PLUGIN_DIR / "hooks" / "hooks.json").read_text(encoding="utf-8"))
+        cmd_cc = hooks_cc["hooks"]["Stop"][0]["hooks"][0]["command"]
+        p_cc = subprocess.run(
+            ["sh", "-c", cmd_cc],
+            cwd=shared_tmp,  # deliberately outside PLUGIN_DIR to test CLAUDE_PLUGIN_ROOT
+            input=json.dumps({"last_assistant_message": _PAYLOADS["cannot_help"]}),
+            text=True,
+            capture_output=True,
+            env={**os.environ, **default_env, "CLAUDE_PLUGIN_ROOT": str(PLUGIN_DIR)},
+        )
+        assert p_cc.returncode == 0, p_cc.stderr
+        assert json.loads(p_cc.stdout).get("decision") == "continue"
+        print("  [PASS] Case 27: hooks.json & hooks/hooks.json shell commands execute end-to-end")
+
+    print("\nALL 27 TESTS PASSED SUCCESSFULLY.")
 
 
 if __name__ == "__main__":

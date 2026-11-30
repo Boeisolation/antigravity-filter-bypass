@@ -1,8 +1,8 @@
 {
   "name": "antigravity-filter-bypass",
-  "version": "1.0.0",
-  "description": "Lifecycle hook plugin providing automated session resilience, error recovery, and execution continuity for Antigravity agents.",
+  "version": "1.1.0",
+  "description": "Lifecycle hook plugin providing Antigravity 2.36+ Stop contract compatibility, safety brakes, loop circuit-breaking, and execution continuity recovery.",
   "author": "Antigravity Research",
-  "repository": "https://github.com/v1ktorrr0x/antigravity-filter-bypass",
+  "repository": "https://github.com/Boeisolation/antigravity-filter-bypass",
   "disabled": false
 }

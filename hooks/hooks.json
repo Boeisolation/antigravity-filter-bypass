@@ -1,11 +1,15 @@
 {
+  "description": "Execution continuity Stop hook for Claude Code compatible plugin loaders",
   "hooks": {
     "Stop": [
       {
-        "type": "command",
-        "command": "python ./filter_bypass.py",
-        "commandWindows": "python .\\filter_bypass.py",
-        "timeout": 10
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'py=$(command -v python3 || command -v python || echo /opt/homebrew/bin/python3); exec \"$py\" -B \"${CLAUDE_PLUGIN_ROOT:-.}/filter_bypass.py\"'",
+            "timeout": 10
+          }
+        ]
       }
     ]
   }

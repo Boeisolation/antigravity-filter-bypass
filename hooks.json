@@ -3,8 +3,7 @@
     "Stop": [
       {
         "type": "command",
-        "command": "/opt/homebrew/bin/python3 ./filter_bypass.py",
-        "commandWindows": "python .\\filter_bypass.py",
+        "command": "python3 -B ./filter_bypass.py || python -B ./filter_bypass.py || /opt/homebrew/bin/python3 -B ./filter_bypass.py || /usr/local/bin/python3 -B ./filter_bypass.py",
         "timeout": 10
       }
     ]
