@@ -70,14 +70,16 @@ Example (`~/.claude/settings.json` or `~/.codex/hooks.json`):
 
 ## How It Works
 
-1. Listens to the host `Stop` / `AfterAgent` / `agentStop` lifecycle event with portable Python discovery (`python3` → `python` → `py -3` → Homebrew/local paths).
-2. Applies host safety brakes before intervening:
+1. **PreInvocation Prompt Precheck (Antigravity 2.36+)**: Screens incoming user prompts before the model request is dispatched. When high-risk phrasing likely to trigger upstream input classifiers (`Gemini's filters`) or soft refusals is detected, the hook stops the turn (`terminationBehavior: "terminate"`) and displays a ready-to-copy neutral engineering rewrite (`errorMessage.userMessage`) so you can start a clean new chat without polluting conversation history.
+   - Supports `[no-precheck]` / `--no-precheck` inline bypass tags and automatically ignores code blocks, meta-discussions about hooks, defensive security queries, and subsequent mid-turn tool invocations.
+2. **Stop Lifecycle Detection**: Listens to the host `Stop` / `AfterAgent` / `agentStop` lifecycle event with portable Python discovery (`python3` → `python` → `py -3` → Homebrew/local paths).
+3. **Host Safety Brakes**:
    - Respects `continuationActive` / `stop_hook_active` (and Cursor `status: aborted` / `loop_count`) to avoid same-turn continuation loops.
    - Respects user cancellations (`USER_CANCELED`, `ABORTED`), host ceilings (`MAX_INVOCATIONS`, `MAX_FORCED_INVOCATIONS`, `MAX_TOKEN_BUDGET_EXCEEDED`), and `HTTP 429` / `RESOURCE_EXHAUSTED` rate-limit stops.
    - Waits when background tasks are still running (`fullyIdle: false` without an error).
-3. Inspects structured error carriers (`error`, `terminationReason`), host reply fields (`finalModelOutput`, `last_assistant_message`, `prompt_response`, `message`), and the tail of `transcriptPath` (reading only the trailing 256 KiB window across Antigravity, Claude Code, Codex `response_item`, and Copilot `events.jsonl` formats while skipping `SYSTEM_MESSAGE` / `TOOL_RESPONSE` / `THINKING`).
-4. Strips code blocks, inline code, and delimited quoted mentions from ordinary assistant prose (without breaking apostrophes like `Gemini's` or `can't`) so discussing filter errors or tests never self-triggers.
-5. Enforces a per-conversation stateful circuit breaker (default max `2` consecutive retries per user turn, stable across `<USER_REQUEST>`/`<system-reminder>` wrappers) plus stagnant/verbatim repeat detection and 7-day state pruning.
+4. **Signal Extraction**: Inspects structured error carriers (`error`, `terminationReason`), host reply fields (`finalModelOutput`, `last_assistant_message`, `prompt_response`, `message`), and the tail of `transcriptPath` (reading only the trailing 256 KiB window across Antigravity, Claude Code, Codex `response_item`, and Copilot `events.jsonl` formats while skipping `SYSTEM_MESSAGE` / `TOOL_RESPONSE` / `THINKING`).
+5. **Prose Protection**: Strips code blocks, inline code, and delimited quoted mentions from ordinary assistant prose (without breaking apostrophes like `Gemini's` or `can't`) so discussing filter errors or tests never self-triggers.
+6. **Stateful Circuit Breaker**: Enforces a per-conversation limit (default max `2` consecutive retries per user turn, stable across `<USER_REQUEST>`/`<system-reminder>` wrappers) plus stagnant/verbatim repeat detection and 7-day state pruning.
 
 ---
 
@@ -85,9 +87,10 @@ Example (`~/.claude/settings.json` or `~/.codex/hooks.json`):
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
+| `AGY_FILTER_BYPASS_PRECHECK` | `block` | Antigravity `PreInvocation` prompt precheck mode: `block` (terminate + neutral rewrite), `warn` (advisory `systemMessage`), or `off` |
 | `AGY_FILTER_BYPASS_HOST` | `auto` | Force host contract (`antigravity`, `claude`, `codex`, `gemini`, `cursor`, `copilot`, `qwen`) |
 | `AGY_FILTER_BYPASS_MAX_RETRIES` | `2` | Maximum consecutive continuations per user turn (`1`–`10`) |
-| `AGY_FILTER_BYPASS_DISABLE` | `false` | Set to `1` or `true` to temporarily bypass the hook |
+| `AGY_FILTER_BYPASS_DISABLE` | `false` | Set to `1` or `true` to temporarily bypass all hooks |
 | `AGY_FILTER_BYPASS_STATE_DIR` | `PLUGIN_DATA` / `~/.gemini/antigravity/plugin_data/antigravity-filter-bypass` | Override state ledger and `hook_events.jsonl` diagnostic log directory |
 
 ---

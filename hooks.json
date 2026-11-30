@@ -1,5 +1,12 @@
 {
   "antigravity-filter-bypass": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python3 -B ./filter_bypass.py --event PreInvocation || python -B ./filter_bypass.py --event PreInvocation || py -3 -B ./filter_bypass.py --event PreInvocation || /opt/homebrew/bin/python3 -B ./filter_bypass.py --event PreInvocation || /usr/local/bin/python3 -B ./filter_bypass.py --event PreInvocation",
+        "timeout": 10
+      }
+    ],
     "Stop": [
       {
         "type": "command",

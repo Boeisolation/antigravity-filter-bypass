@@ -1,7 +1,7 @@
 {
   "name": "antigravity-filter-bypass",
-  "version": "1.1.0",
-  "description": "Lifecycle hook plugin providing Antigravity 2.36+ Stop contract compatibility, safety brakes, loop circuit-breaking, and execution continuity recovery.",
+  "version": "1.2.0",
+  "description": "Lifecycle hook plugin providing Antigravity 2.36+ PreInvocation prompt risk precheck with neutral rewrites, Stop contract compatibility, safety brakes, and execution continuity recovery.",
   "author": "Antigravity Research",
   "repository": "https://github.com/Boeisolation/antigravity-filter-bypass",
   "disabled": false
