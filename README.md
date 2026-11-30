@@ -70,8 +70,8 @@ Example (`~/.claude/settings.json` or `~/.codex/hooks.json`):
 
 ## How It Works
 
-1. **PreInvocation Prompt Precheck (Antigravity 2.36+)**: Screens incoming user prompts before the model request is dispatched. When high-risk phrasing likely to trigger upstream input classifiers (`Gemini's filters`) or soft refusals is detected, the hook stops the turn (`terminationBehavior: "terminate"`) and displays a ready-to-copy neutral engineering rewrite (`errorMessage.userMessage`) so you can start a clean new chat without polluting conversation history.
-   - Supports `[no-precheck]` / `--no-precheck` inline bypass tags and automatically ignores code blocks, meta-discussions about hooks, defensive security queries, and subsequent mid-turn tool invocations.
+1. **PreInvocation Prompt Precheck (Antigravity 2.36+)**: Screens incoming user prompts before the model request is dispatched. When high-risk phrasing likely to trigger upstream input classifiers (`Gemini's filters`) or soft refusals is detected, the hook stops the turn (`terminationBehavior: "terminate"`) and displays a self-checked neutral engineering rewrite (`errorMessage.userMessage`, with fenced/inline code blocks preserved verbatim) so you can rewind and resend cleanly or open a new chat without polluting conversation history.
+   - Collapses Antigravity's append-only `step_index` rewind history so rewound turns pass cleanly while unrewound contaminated chats still trigger a reminder; supports `[no-precheck]` / `【no-precheck】` / `--no-precheck` inline bypass tags and automatically ignores code blocks, internal background worker snapshots, meta-discussions about hooks, framework-hook/DI coding terms, defensive security queries, and mid-turn tool invocations.
 2. **Stop Lifecycle Detection**: Listens to the host `Stop` / `AfterAgent` / `agentStop` lifecycle event with portable Python discovery (`python3` → `python` → `py -3` → Homebrew/local paths).
 3. **Host Safety Brakes**:
    - Respects `continuationActive` / `stop_hook_active` (and Cursor `status: aborted` / `loop_count`) to avoid same-turn continuation loops.

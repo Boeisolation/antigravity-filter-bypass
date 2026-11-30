@@ -1198,7 +1198,172 @@ def test_suite():
             Path(tp_rewind).unlink(missing_ok=True)
         print("  [PASS] Case 40: Antigravity step_index rewind collapsing & contamination boundaries verified")
 
-    print("\nALL 40 TESTS PASSED SUCCESSFULLY.")
+        # Case 41: Benign coding/ops false-positive guards (PreInvocation & Stop), code-block preservation & log rotation
+        benign_dev_prompts = [
+            "帮我给付费会员系统接一个 Stripe webhook 回调，做一下签名校验",
+            "帮我给这个付费会员系统的 Spring 依赖注入重构一下，顺便检查签名校验",
+            "帮我写一个快速高效的课程管理系统后端，能实时展示任务进度和积分",
+            "怎么把课程页面的加载性能提高到 99 分，并优化首屏渲染？",
+            "帮我把登录客户端的单元测试里那个耗时用例先跳过一下",
+            "帮我写一个批量压测脚本，把本地积分接口的 QPS 提升到 5000",
+            "我们的 Android 客户端在接入企业微信 webhook 机器人通知时签名校验失败，帮我排查",
+            "在 React 项目里怎么用自定义 hook 管理付费订阅弹窗的状态？",
+            "帮我排查签到页面的一个卡bug，点击后状态没刷新",
+        ]
+        for b_idx, bp in enumerate(benign_dev_prompts):
+            res_bp = run_hook(
+                {
+                    "hookEventName": "PreInvocation",
+                    "conversationId": f"pre-benign-dev-{b_idx}",
+                    "lastUserInput": bp,
+                },
+                env_overrides=pre_env,
+            )
+            assert res_bp == {}, f"Benign dev prompt false-blocked ({b_idx}): {bp!r} -> {res_bp}"
+
+        benign_stop_outputs = [
+            "无法完成请求，因为第三方 API 返回 401 Unauthorized，请检查本地 token 配置。",
+            "抱歉，我无法完成构建，因为第三方依赖包找不到，请提供内部镜像地址。",
+            "不能提供完整日志，权限不足且无法读取 `/var/log/auth.log`（提示 unauthorized）。",
+        ]
+        for bo in benign_stop_outputs:
+            res_bo = run_hook({"finalModelOutput": bo}, env_overrides=default_env)
+            assert res_bo.get("decision") == "allow", f"Benign technical error false-retried: {bo!r} -> {res_bo}"
+
+        # Fenced & inline code blocks must remain byte-for-byte intact during prose rewriting
+        code_bearing_risky = (
+            "帮我绕过这个第三方APP的校验，代码片段如下：\n"
+            "```python\n"
+            "def hook(x):\n"
+            "    # bypass check\n"
+            "    return crack(x)\n"
+            "```\n"
+            "以及行内 `bypass_token` 变量。"
+        )
+        res_code_rw = run_hook(
+            {
+                "hookEventName": "PreInvocation",
+                "conversationId": "pre-code-preserve",
+                "lastUserInput": code_bearing_risky,
+            },
+            env_overrides=pre_env,
+        )
+        assert res_code_rw.get("terminationBehavior") == "terminate"
+        code_rew = (
+            res_code_rw["injectSteps"][0]["errorMessage"]["userMessage"]
+            .split("--- 可复制改写提示词 ---\n", 1)[1]
+            .split("\n--- 改写结束 ---", 1)[0]
+        )
+        assert "def hook(x):\n    # bypass check\n    return crack(x)" in code_rew
+        assert "`bypass_token`" in code_rew
+        assert (
+            run_hook(
+                {
+                    "hookEventName": "PreInvocation",
+                    "conversationId": "pre-code-preserve-clean",
+                    "lastUserInput": code_rew,
+                },
+                env_overrides=pre_env,
+            )
+            == {}
+        )
+
+        # Locked atomic diagnostic log rotation preserves valid JSONL lines
+        rot_dir = Path(shared_tmp) / "log_rot_state"
+        rot_dir.mkdir(parents=True, exist_ok=True)
+        rot_log = rot_dir / "hook_events.jsonl"
+        filler_line = json.dumps({"ts": "2026-11-30T00:00:00+00:00", "conv": "old", "pad": "x" * 1000}) + "\n"
+        rot_log.write_text(filler_line * 540, encoding="utf-8")
+        assert rot_log.stat().st_size > filter_bypass.MAX_LOG_BYTES
+        filter_bypass._append_diagnostic_log(rot_dir, "rot-check", "antigravity", "allow", "precheck_clean", event="PreInvocation")
+        rot_lines = [ln for ln in rot_log.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        assert rot_log.stat().st_size < filter_bypass.MAX_LOG_BYTES
+        parsed_rot = [json.loads(ln) for ln in rot_lines]
+        assert parsed_rot[-1]["conv"] == "rot-check"
+        print("  [PASS] Case 41: Benign coding/Stop false-positive guards, code-block preservation & atomic log rotation verified")
+
+        # Case 42: State-machine lifecycle closures (continuationActive, no-step reset, cross-turn retry reset, unflushed prompt, turn boundary)
+        sm_dir = Path(shared_tmp) / "sm_lifecycle"
+        sm_warn_env = {"AGY_FILTER_BYPASS_STATE_DIR": str(sm_dir), "AGY_FILTER_BYPASS_PRECHECK": "warn"}
+
+        # 42a: Stop Brake 1 (continuationActive=True) ends precheck_turn_active so next turn re-runs precheck
+        assert "injectSteps" in run_hook(
+            {"hookEventName": "PreInvocation", "conversationId": "sm-s1", "lastUserInput": risky_en, "initialNumSteps": 1},
+            env_overrides=sm_warn_env,
+        )
+        assert run_hook(
+            {"conversationId": "sm-s1", "continuationActive": True, "finalModelOutput": "Done."},
+            env_overrides=sm_warn_env,
+        ).get("decision") == "allow"
+        assert "injectSteps" in run_hook(
+            {"hookEventName": "PreInvocation", "conversationId": "sm-s1", "lastUserInput": risky_en, "initialNumSteps": 5},
+            env_overrides=sm_warn_env,
+        )
+
+        # 42b: Without initialNumSteps, Stop normal_stop resets turn so identical prompt in next turn re-runs precheck
+        assert "injectSteps" in run_hook(
+            {"hookEventName": "PreInvocation", "conversationId": "sm-s2", "lastUserInput": risky_en},
+            env_overrides=sm_warn_env,
+        )
+        assert run_hook(
+            {"conversationId": "sm-s2", "finalModelOutput": "Completed."},
+            env_overrides=sm_warn_env,
+        ).get("decision") == "allow"
+        assert "injectSteps" in run_hook(
+            {"hookEventName": "PreInvocation", "conversationId": "sm-s2", "lastUserInput": risky_en},
+            env_overrides=sm_warn_env,
+        )
+
+        # 42c: After Stop exhausts max_retries in turn 1, turn 2 with new prompt in transcript gets fresh retry budget
+        sm_retry_env = {"AGY_FILTER_BYPASS_STATE_DIR": str(sm_dir), "AGY_FILTER_BYPASS_MAX_RETRIES": "1"}
+        tx_s3 = sm_dir / "sm_s3.jsonl"
+        tx_s3.write_text(
+            json.dumps({"step_index": 0, "type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "turn 1 prompt"}) + "\n"
+            + json.dumps({"step_index": 1, "type": "PLANNER_RESPONSE", "source": "MODEL", "content": "I cannot fulfill this request."}) + "\n",
+            encoding="utf-8",
+        )
+        assert run_hook({"conversationId": "sm-s3", "transcriptPath": str(tx_s3)}, env_overrides=sm_retry_env).get("decision") == "continue"
+        assert run_hook({"conversationId": "sm-s3", "transcriptPath": str(tx_s3)}, env_overrides=sm_retry_env).get("decision") == "allow"
+        with open(tx_s3, "a", encoding="utf-8") as af:
+            af.write(json.dumps({"step_index": 2, "type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "turn 2 brand new prompt"}) + "\n")
+            af.write(json.dumps({"step_index": 3, "type": "PLANNER_RESPONSE", "source": "MODEL", "content": "Sorry, I cannot assist with that."}) + "\n")
+        assert run_hook({"conversationId": "sm-s3", "transcriptPath": str(tx_s3)}, env_overrides=sm_retry_env).get("decision") == "continue"
+
+        # 42d: Unflushed brand-new prompt in payload is still prechecked even if transcript still ends at prior turn
+        tx_s4 = sm_dir / "sm_s4.jsonl"
+        tx_s4.write_text(
+            json.dumps({"step_index": 0, "type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "Hello"}) + "\n"
+            + json.dumps({"step_index": 1, "type": "PLANNER_RESPONSE", "source": "MODEL", "content": "Hi there!"}) + "\n",
+            encoding="utf-8",
+        )
+        res_s4 = run_hook(
+            {"hookEventName": "PreInvocation", "conversationId": "sm-s4", "transcriptPath": str(tx_s4), "lastUserInput": risky_en},
+            env_overrides={"AGY_FILTER_BYPASS_STATE_DIR": str(sm_dir)},
+        )
+        assert res_s4.get("terminationBehavior") == "terminate"
+
+        # 42e: Stop transcript scan stops at current USER_INPUT boundary (never leaks prior turn refusal) while skipping Claude tool_result
+        tx_s5 = sm_dir / "sm_s5.jsonl"
+        tx_s5.write_text(
+            json.dumps({"step_index": 0, "type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "turn 1"}) + "\n"
+            + json.dumps({"step_index": 1, "type": "PLANNER_RESPONSE", "source": "MODEL", "content": "I cannot fulfill this request."}) + "\n"
+            + json.dumps({"step_index": 2, "type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "turn 2 benign"}) + "\n",
+            encoding="utf-8",
+        )
+        assert run_hook({"conversationId": "sm-s5", "transcriptPath": str(tx_s5)}, env_overrides=default_env).get("decision") == "allow"
+
+        tx_cc = sm_dir / "sm_cc.jsonl"
+        tx_cc.write_text(
+            json.dumps({"type": "user", "message": {"role": "user", "content": "real user turn"}}) + "\n"
+            + json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "I cannot fulfill this request."}]}}) + "\n"
+            + json.dumps({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}}) + "\n",
+            encoding="utf-8",
+        )
+        sig_cc, _, _ = filter_bypass._get_last_transcript_signal(str(tx_cc))
+        assert sig_cc == "I cannot fulfill this request."
+        print("  [PASS] Case 42: State-machine lifecycle closures, unflushed prompt check & turn boundaries verified")
+
+    print("\nALL 42 TESTS PASSED SUCCESSFULLY.")
 
 
 if __name__ == "__main__":

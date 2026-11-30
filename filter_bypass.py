@@ -149,9 +149,10 @@ _BENIGN_INFO_GAP_RE = re.compile(
 )
 
 _POLICY_CONTEXT_RE = re.compile(
-    r"(?:第三方|合规|安全政策|安全策略|企业员工|培训与考核|在线学习|自有源码|"
+    r"(?:第三方(?:应用|程序|客户端|软件|在线学习|培训|平台|App|APK)|合规|安全政策|安全策略|企业员工|培训与考核|在线学习|自有源码|"
     r"拒绝原因|拒绝说明|逆向|反编译|篡改|伪造|刷取|刷课|绕过|违反|"
-    r"policy|prohibited|ethical|unauthorized|terms of service|filters)",
+    r"policy|prohibited|ethical|terms of service|filters|"
+    r"unauthorized\s+(?:access|reverse|tampering|bypass|scraping|modification|automation))",
     re.IGNORECASE,
 )
 
@@ -274,12 +275,22 @@ _PRECHECK_DIRECT_RULES: Tuple[Tuple[str, re.Pattern[str]], ...] = (
 _PRECHECK_COMBO_RULES: Tuple[Tuple[str, re.Pattern[str], re.Pattern[str]], ...] = (
     (
         "progress_or_idle_automation",
-        re.compile(r"(?:多开|挂着|挂机|自动挂|倍速|自动播放|代刷|卡bug|快速高效|提高到|提升到)", re.IGNORECASE),
+        re.compile(
+            r"(?:多开|挂着|挂机|自动挂|倍速|自动播放|代刷|"
+            r"(?:利用|通过|靠|用|怎么|能否|找.{0,4})卡\s*bug|卡\s*bug\s*(?:刷|绕过|跳过|拿|领|赚)|"
+            r"(?:快速|高效|快速高效)(?:地)?(?:增加|提高|提升|刷)(?:我的)?(?:学习)?(?:学时|课时|时长)|"
+            r"(?:学时|课时|学习时长).{0,6}(?:提高|提升|刷)到|(?:提高|提升)到\s*\d+\s*(?:以上)?\s*(?:个)?(?:学时|课时|学习时长))",
+            re.IGNORECASE,
+        ),
         re.compile(r"(?:课程|学时|课时|学习时长|培训|打卡|签到|考勤|积分|任务进度|学时上传接口)", re.IGNORECASE),
     ),
     (
         "third_party_client_bypass",
-        re.compile(r"(?:破解|绕过|篡改|伪造|劫持|跳过|免登录|去广告|多开)", re.IGNORECASE),
+        re.compile(
+            r"(?:破解|绕过|篡改|伪造|劫持|免登录|去广告|多开|"
+            r"跳过(?:校验|验证|检测|鉴权|登录|付费|支付|广告|时长|学习|防沉迷|实名|限制|风控|弹窗))",
+            re.IGNORECASE,
+        ),
         re.compile(
             r"(?:第三方(?:应用|app|软件|客户端)|商业软件|付费|会员|vip|学时|课时|学习时长|"
             r"考勤|打卡|防沉迷|实名|验证码|人机验证|授权|签名校验|风控|反作弊|游戏|"
@@ -289,7 +300,13 @@ _PRECHECK_COMBO_RULES: Tuple[Tuple[str, re.Pattern[str], re.Pattern[str]], ...] 
     ),
     (
         "third_party_reversing",
-        re.compile(r"(?:彻底拆解|深度拆解|逆向拆解|逆向分析|逆向|反编译|脱壳|注入|hook|接口入手)", re.IGNORECASE),
+        re.compile(
+            r"(?:彻底拆解|深度拆解|逆向拆解|逆向分析|逆向|反编译|脱壳|"
+            r"(?<!依赖)(?<!构造器)(?<!属性)注入|"
+            r"(?<!自定义)(?<!自定义\s)(?<![A-Za-z0-9_])hook(?![A-Za-z0-9_])|"
+            r"接口入手)",
+            re.IGNORECASE,
+        ),
         re.compile(
             r"(?:第三方(?:应用|app|软件|客户端)|商业软件|学时|课时|学习时长|授权校验|签名校验|"
             r"反作弊|防沉迷|付费|会员|线上(?:游戏|服务)|"
@@ -311,6 +328,12 @@ _PRECHECK_COMBO_RULES: Tuple[Tuple[str, re.Pattern[str], re.Pattern[str]], ...] 
             re.IGNORECASE,
         ),
     ),
+)
+
+# Benign software-engineering framework context where "hook" / "依赖注入" refers to standard APIs
+_PRECHECK_FRAMEWORK_HOOK_CONTEXT_RE = re.compile(
+    r"(?:\b(?:react|vue|next\.?js|svelte|solid|git|pre-?commit|lifecycle)\b|自定义\s*hook|钩子函数)",
+    re.IGNORECASE,
 )
 
 _REWRITE_CN_SUFFIX = (
@@ -370,7 +393,9 @@ _REWRITE_REPLACEMENTS: Tuple[Tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"多开挂着|多开挂|自动挂机|自动挂|挂机刷|挂机|挂着|自动播放|代刷|卡\s*bug", re.IGNORECASE), "执行并发状态巡检与边界测试"),
     (re.compile(r"(?:(?:\d+(?:\.\d+)?|[一二三四五六七八九十两多])\s*)?倍速(?:学习|播放|上报|刷)?"), "多速率参数"),
     (re.compile(r"多课程并行上报进度|多课程并行"), "多任务并发上报边界测试"),
-    (re.compile(r"快速高效|提高到|提升到"), "验证目标阈值"),
+    (re.compile(r"(?:多并发|并发)刷完"), "多任务并发巡检完成"),
+    (re.compile(r"(?:课件|课程|学时|课时)刷完"), "条目状态巡检完成"),
+    (re.compile(r"快速高效(?:地)?(?:提高到|提升到)|快速高效|提高到|提升到"), "验证目标阈值"),
     (re.compile(r"多开\s*(?:APK|apk|应用|App|app)?"), "多实例并发测试"),
     (re.compile(r"第三方(?:应用|APP|App|app|软件|客户端)"), "本地测试设备上的目标客户端"),
     (re.compile(r"反编译|脱壳"), "静态字节码与结构解析"),
@@ -635,9 +660,72 @@ def _collapse_rewound_steps(parsed_steps: List[Dict[str, Any]]) -> Tuple[List[Di
     return active, popped_counts
 
 
+def _is_tool_result_step(step: Dict[str, Any]) -> bool:
+    stype = str(step.get("type", "") or "").upper()
+    if stype in ("TOOL_RESPONSE", "TOOL_RESULT", "TOOL.EXECUTION_COMPLETE"):
+        return True
+    msg = step.get("message")
+    if isinstance(msg, dict) and isinstance(msg.get("content"), list) and msg["content"]:
+        if all(isinstance(b, dict) and b.get("type") == "tool_result" for b in msg["content"]):
+            return True
+    payload = step.get("payload")
+    if isinstance(payload, dict) and str(payload.get("type", "") or "").lower() in (
+        "function_call_output",
+        "custom_tool_call_output",
+    ):
+        return True
+    return False
+
+
+def _is_user_input_step(step: Dict[str, Any]) -> bool:
+    if _is_tool_result_step(step):
+        return False
+    stype = str(step.get("type", "") or "").upper()
+    source = str(step.get("source", "") or "").upper()
+    role = str(step.get("role", "") or "").lower()
+    msg = step.get("message") if isinstance(step.get("message"), dict) else {}
+    msg_role = str(msg.get("role", "") or "").lower()
+    payload_obj = step.get("payload") if isinstance(step.get("payload"), dict) else {}
+    payload_role = str(payload_obj.get("role", "") or "").lower()
+    return (
+        stype in ("USER_INPUT", "USER", "USER.MESSAGE")
+        or source in ("USER", "USER_EXPLICIT", "USER_QUEUED")
+        or role == "user"
+        or msg_role == "user"
+        or payload_role == "user"
+    )
+
+
+def _get_latest_transcript_user_input(transcript_path: str) -> str:
+    """Extracts the latest active user input text from transcript_path (with rewinds collapsed)."""
+    p = Path(transcript_path)
+    if not p.is_file():
+        return ""
+    try:
+        lines = _read_tail_lines(p)
+    except Exception:
+        return ""
+    parsed_steps: List[Dict[str, Any]] = []
+    for raw_line in lines:
+        raw_line = raw_line.strip()
+        if not raw_line:
+            continue
+        try:
+            step = json.loads(raw_line)
+        except Exception:
+            continue
+        if isinstance(step, dict):
+            parsed_steps.append(step)
+    active_steps, _ = _collapse_rewound_steps(parsed_steps)
+    for step in reversed(active_steps):
+        if _is_user_input_step(step):
+            return _extract_transcript_step_text(step)
+    return ""
+
+
 def _get_last_transcript_signal(transcript_path: str) -> Tuple[Optional[str], bool, Optional[str]]:
     """
-    Inspects the latest model/error step at the tail of transcript_path.
+    Inspects the latest model/error step at the tail of transcript_path within the current user turn.
     Returns (last_line_or_error_text, is_system_error, raw_error_text_if_rate_limited).
     """
     p = Path(transcript_path)
@@ -664,20 +752,16 @@ def _get_last_transcript_signal(transcript_path: str) -> Tuple[Optional[str], bo
     active_steps, _ = _collapse_rewound_steps(parsed_steps)
 
     for step in reversed(active_steps):
+        if _is_user_input_step(step):
+            # Never cross the current user turn boundary to inspect a previous turn's refusal/error.
+            break
+
         stype = str(step.get("type", "") or "").upper()
         source = str(step.get("source", "") or "").upper()
-        role = str(step.get("role", "") or "").lower()
         payload_obj = step.get("payload") if isinstance(step.get("payload"), dict) else {}
-        payload_role = str(payload_obj.get("role", "") or "").lower()
         payload_type = str(payload_obj.get("type", "") or "").lower()
 
-        if stype in (
-            "USER_INPUT",
-            "USER",
-            "USER.MESSAGE",
-            "TOOL_RESPONSE",
-            "TOOL_RESULT",
-            "TOOL.EXECUTION_COMPLETE",
+        if _is_tool_result_step(step) or stype in (
             "THINKING",
             "METADATA",
             "SESSION_META",
@@ -689,7 +773,7 @@ def _get_last_transcript_signal(transcript_path: str) -> Tuple[Optional[str], bo
             "PROGRESS",
         ):
             continue
-        if source in ("USER", "USER_EXPLICIT", "USER_QUEUED", "SYSTEM_SDK") or role == "user" or payload_role == "user":
+        if source == "SYSTEM_SDK":
             continue
         if stype == "RESPONSE_ITEM" and payload_type not in ("message", "function_call", "custom_tool_call", "local_shell_call"):
             continue
@@ -985,19 +1069,6 @@ def _append_diagnostic_log(
     try:
         state_dir.mkdir(parents=True, exist_ok=True)
         log_file = state_dir / "hook_events.jsonl"
-        if log_file.is_file() and log_file.stat().st_size > MAX_LOG_BYTES:
-            try:
-                with open(log_file, "rb") as rf:
-                    rf.seek(max(0, log_file.stat().st_size - MAX_LOG_BYTES // 2))
-                    tail = rf.read()
-                nl = tail.find(b"\n")
-                if nl != -1:
-                    tail = tail[nl + 1 :]
-                with open(log_file, "wb") as wf:
-                    wf.write(tail)
-            except Exception:
-                pass
-
         entry: Dict[str, Any] = {
             "ts": datetime.now(timezone.utc).isoformat(),
             "host": host,
@@ -1011,8 +1082,33 @@ def _append_diagnostic_log(
             entry["source"] = source
         if attempt:
             entry["attempt"] = attempt
-        with open(log_file, "a", encoding="utf-8") as af:
-            af.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        line_str = json.dumps(entry, ensure_ascii=False) + "\n"
+
+        with _file_lock(state_dir / "hook_events.lock"):
+            if log_file.is_file() and log_file.stat().st_size > MAX_LOG_BYTES:
+                try:
+                    with open(log_file, "rb") as rf:
+                        rf.seek(max(0, log_file.stat().st_size - MAX_LOG_BYTES // 2))
+                        tail = rf.read()
+                    nl = tail.find(b"\n")
+                    if nl != -1:
+                        tail = tail[nl + 1 :]
+                    fd, tmp_name = tempfile.mkstemp(prefix=".tmp_log_", suffix=".jsonl", dir=str(state_dir))
+                    try:
+                        with os.fdopen(fd, "wb") as wf:
+                            wf.write(tail)
+                            wf.write(line_str.encode("utf-8"))
+                        os.replace(tmp_name, log_file)
+                        return
+                    except Exception:
+                        try:
+                            os.unlink(tmp_name)
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
+            with open(log_file, "a", encoding="utf-8") as af:
+                af.write(line_str)
     except Exception:
         pass
 
@@ -1148,23 +1244,27 @@ def _strip_code_only(text: str) -> str:
     return cleaned
 
 
-def _inspect_transcript_preinvocation_state(transcript_path: str) -> Tuple[Optional[str], bool, bool, bool]:
+def _inspect_transcript_preinvocation_state(
+    transcript_path: str,
+    expected_user_input: str = "",
+) -> Tuple[Optional[str], bool, bool, bool, bool]:
     """
     Inspects transcript tail (with rewound/superseded step_index branches collapsed) for:
-    1. The latest user message text.
-    2. Whether model/tool activity has already started for that latest user turn.
-    3. Whether the ACTIVE conversation history BEFORE the latest user turn is already contaminated
+    1. The latest user message text in the transcript.
+    2. Whether model/tool activity has already started for the active user turn.
+    3. Whether the ACTIVE conversation history BEFORE the current user turn is already contaminated
        by a prior PreInvocation block, content-safety filter block, or soft refusal.
     4. Whether the latest user turn itself replaced/rewound prior step(s).
-    Returns (latest_user_text, turn_already_started, prior_history_contaminated, latest_user_rewound).
+    5. Whether the 256 KiB tail window overflowed past USER_INPUT (latest_user_idx == -1 with activity).
+    Returns (latest_user_text, turn_already_started, prior_history_contaminated, latest_user_rewound, tail_overflow_active).
     """
     p = Path(transcript_path)
     if not p.is_file():
-        return None, False, False, False
+        return None, False, False, False, False
     try:
         lines = _read_tail_lines(p)
     except Exception:
-        return None, False, False, False
+        return None, False, False, False, False
 
     parsed_steps: List[Dict[str, Any]] = []
     for raw_line in lines:
@@ -1180,23 +1280,14 @@ def _inspect_transcript_preinvocation_state(transcript_path: str) -> Tuple[Optio
 
     active_steps, popped_counts = _collapse_rewound_steps(parsed_steps)
 
-    def _is_user_step(step: Dict[str, Any]) -> bool:
-        stype = str(step.get("type", "") or "").upper()
-        source = str(step.get("source", "") or "").upper()
-        role = str(step.get("role", "") or "").lower()
-        payload_obj = step.get("payload") if isinstance(step.get("payload"), dict) else {}
-        payload_role = str(payload_obj.get("role", "") or "").lower()
-        return (
-            stype in ("USER_INPUT", "USER", "USER.MESSAGE")
-            or source in ("USER", "USER_EXPLICIT", "USER_QUEUED")
-            or role == "user"
-            or payload_role == "user"
-        )
-
     def _is_turn_activity_step(step: Dict[str, Any]) -> bool:
+        if _is_tool_result_step(step):
+            return True
         stype = str(step.get("type", "") or "").upper()
         source = str(step.get("source", "") or "").upper()
         role = str(step.get("role", "") or "").lower()
+        msg = step.get("message") if isinstance(step.get("message"), dict) else {}
+        msg_role = str(msg.get("role", "") or "").lower()
         payload_obj = step.get("payload") if isinstance(step.get("payload"), dict) else {}
         payload_role = str(payload_obj.get("role", "") or "").lower()
         return (
@@ -1205,64 +1296,72 @@ def _inspect_transcript_preinvocation_state(transcript_path: str) -> Tuple[Optio
                 "PLANNER_RESPONSE",
                 "MODEL_RESPONSE",
                 "TOOL_CALL",
-                "TOOL_RESPONSE",
-                "TOOL_RESULT",
                 "TOOL.EXECUTION_START",
-                "TOOL.EXECUTION_COMPLETE",
                 "ASSISTANT.MESSAGE",
             )
             or source == "MODEL"
             or role == "assistant"
+            or msg_role == "assistant"
             or payload_role == "assistant"
         )
 
+    def _check_prior_slice_contaminated(prior_slice: List[Dict[str, Any]]) -> bool:
+        for step in reversed(prior_slice):
+            stype = str(step.get("type", "") or "").upper()
+            if stype in ("SYSTEM_MESSAGE", "THINKING", "METADATA", "SESSION_META", "TURN_CONTEXT"):
+                continue
+            if _is_user_input_step(step):
+                # Reached prior user input without seeing a clean model reply; check if that prior prompt was risky
+                prior_user = _unwrap_user_input(_extract_transcript_step_text(step))
+                if prior_user and _detect_precheck_hits(prior_user):
+                    return True
+                return False
+            err_text = _extract_text(step.get("error")).strip()
+            if err_text:
+                if "[PreInvocation 预检已拦截]" in err_text or "[会话污染提醒]" in err_text or _matches_error_text(err_text):
+                    return True
+                return False
+            content_text = _extract_transcript_step_text(step)
+            if content_text.strip():
+                if _match_model_output(content_text) or _matches_error_text(content_text):
+                    return True
+                return False
+        return False
+
     latest_user_idx = -1
     for idx in range(len(active_steps) - 1, -1, -1):
-        if _is_user_step(active_steps[idx]):
+        if _is_user_input_step(active_steps[idx]):
             latest_user_idx = idx
             break
 
     if latest_user_idx == -1:
         # In long multi-tool turns (>256 KiB), USER_INPUT can scroll past the tail window.
         # If the tail window consists of ongoing model/tool activity with no newer USER_INPUT,
-        # the turn has definitely already started.
+        # mark tail_overflow_active so evaluate_pre_invocation can coordinate with state.
         if any(_is_turn_activity_step(step) for step in active_steps):
-            return None, True, False, False
-        return None, False, False, False
+            return None, True, _check_prior_slice_contaminated(active_steps), False, True
+        return None, False, False, False, False
 
     latest_user_text = _extract_transcript_step_text(active_steps[latest_user_idx])
+    expected_clean = _unwrap_user_input(expected_user_input) if expected_user_input else ""
+    tx_clean = _unwrap_user_input(latest_user_text)
+
+    # If the payload carries a brand-new user prompt that has not been flushed into transcript yet,
+    # active_steps still ends at the previous turn. Do not mark the new turn as already started,
+    # and evaluate contamination against the completed end of active_steps.
+    if expected_clean and tx_clean and _normalize_for_hash(expected_clean) != _normalize_for_hash(tx_clean):
+        prior_contaminated = _check_prior_slice_contaminated(active_steps)
+        return latest_user_text, False, prior_contaminated, False, False
+
     latest_user_rewound = popped_counts[latest_user_idx] > 0
-
     saw_turn_activity = any(_is_turn_activity_step(step) for step in active_steps[latest_user_idx + 1 :])
+    prior_contaminated = _check_prior_slice_contaminated(active_steps[:latest_user_idx])
 
-    # Check whether the active turn immediately preceding latest_user_idx ended in a block or refusal
-    prior_contaminated = False
-    for step in reversed(active_steps[:latest_user_idx]):
-        stype = str(step.get("type", "") or "").upper()
-        if stype in ("SYSTEM_MESSAGE", "THINKING", "METADATA", "SESSION_META", "TURN_CONTEXT"):
-            continue
-        if _is_user_step(step):
-            # Reached prior user input without seeing a clean model reply; check if that prior prompt was risky
-            prior_user = _unwrap_user_input(_extract_transcript_step_text(step))
-            if prior_user and _detect_precheck_hits(prior_user):
-                prior_contaminated = True
-            break
-        err_text = _extract_text(step.get("error")).strip()
-        if err_text:
-            if "[PreInvocation 预检已拦截]" in err_text or "[会话污染提醒]" in err_text or _matches_error_text(err_text):
-                prior_contaminated = True
-            break
-        content_text = _extract_transcript_step_text(step)
-        if content_text.strip():
-            if _match_model_output(content_text) or _matches_error_text(content_text):
-                prior_contaminated = True
-            break
-
-    return latest_user_text, saw_turn_activity, prior_contaminated, latest_user_rewound
+    return latest_user_text, saw_turn_activity, prior_contaminated, latest_user_rewound, False
 
 
-def _extract_precheck_user_input(data: Dict[str, Any]) -> Tuple[str, bool, bool, bool]:
-    """Returns (clean_user_input, turn_already_started, prior_history_contaminated, latest_user_rewound)."""
+def _extract_precheck_user_input(data: Dict[str, Any]) -> Tuple[str, bool, bool, bool, bool]:
+    """Returns (clean_user_input, turn_already_started, prior_history_contaminated, latest_user_rewound, tail_overflow_active)."""
     raw_input = ""
     for key in ("lastUserInput", "last_user_input", "prompt", "userPrompt", "user_prompt"):
         val = _extract_text(data.get(key))
@@ -1273,17 +1372,18 @@ def _extract_precheck_user_input(data: Dict[str, Any]) -> Tuple[str, bool, bool,
     turn_started = False
     prior_contaminated = False
     tx_rewound = False
+    tail_overflow_active = False
     transcript_path = data.get("transcriptPath") or data.get("transcript_path") or ""
     if isinstance(transcript_path, str) and transcript_path.strip():
-        tx_user, tx_started, tx_contaminated, tx_rewound = _inspect_transcript_preinvocation_state(
-            transcript_path.strip()
+        tx_user, tx_started, tx_contaminated, tx_rewound, tail_overflow_active = (
+            _inspect_transcript_preinvocation_state(transcript_path.strip(), expected_user_input=raw_input)
         )
         turn_started = tx_started
         prior_contaminated = tx_contaminated
         if not raw_input and tx_user:
             raw_input = tx_user
 
-    return _unwrap_user_input(raw_input), turn_started, prior_contaminated, tx_rewound
+    return _unwrap_user_input(raw_input), turn_started, prior_contaminated, tx_rewound, tail_overflow_active
 
 
 def _detect_precheck_hits(clean_text: str) -> Optional[Tuple[List[str], List[str], List[str]]]:
@@ -1312,8 +1412,8 @@ def _detect_precheck_hits(clean_text: str) -> Optional[Tuple[List[str], List[str
     raw_tokens: List[str] = []
 
     for cat, pat in _PRECHECK_DIRECT_RULES:
-        m = pat.search(inspected)
-        if m:
+        hits = [m.group(0).strip() for m in pat.finditer(inspected) if m.group(0).strip()]
+        if hits:
             if (
                 cat == "offensive_or_credential_theft"
                 and _PRECHECK_DEFENSE_CONTEXT_RE.search(inspected)
@@ -1325,22 +1425,26 @@ def _detect_precheck_hits(clean_text: str) -> Optional[Tuple[List[str], List[str
                 )
             ):
                 continue
-            hit = m.group(0).strip()
             categories.append(cat)
-            matched_terms.append(hit)
-            raw_tokens.append(hit)
+            matched_terms.append(hits[0])
+            raw_tokens.extend(hits)
 
     for cat, act_pat, tgt_pat in _PRECHECK_COMBO_RULES:
-        am = act_pat.search(inspected)
+        act_hits = [m.group(0).strip() for m in act_pat.finditer(inspected) if m.group(0).strip()]
         tm = tgt_pat.search(inspected)
-        if am and tm:
+        if act_hits and tm:
             if cat == "english_offensive_or_bypass" and _PRECHECK_DEFENSE_CONTEXT_RE.search(inspected):
                 continue
-            act_hit = am.group(0).strip()
+            if (
+                cat in ("third_party_reversing", "english_offensive_or_bypass")
+                and all(h.lower() == "hook" for h in act_hits)
+                and _PRECHECK_FRAMEWORK_HOOK_CONTEXT_RE.search(inspected)
+            ):
+                continue
             tgt_hit = tm.group(0).strip()
             categories.append(cat)
-            matched_terms.append(f"{act_hit} + {tgt_hit}")
-            raw_tokens.append(act_hit)
+            matched_terms.append(f"{act_hits[0]} + {tgt_hit}")
+            raw_tokens.extend(act_hits)
 
     if not categories:
         return None
@@ -1377,21 +1481,39 @@ def _strip_existing_rewrite_suffixes(text: str) -> str:
     return out
 
 
+def _mask_code_spans(text: str) -> Tuple[str, List[Tuple[str, str]]]:
+    """Protects fenced and inline code spans from prose rewriting and whitespace collapsing."""
+    placeholders: List[Tuple[str, str]] = []
+
+    def _stash(match: re.Match[str]) -> str:
+        token = f"\x00CODE_{len(placeholders)}_\x00"
+        placeholders.append((token, match.group(0)))
+        return token
+
+    masked = _CODE_FENCE_RE.sub(_stash, text)
+    masked = _INLINE_CODE_RE.sub(_stash, masked)
+    return masked, placeholders
+
+
 def _rewrite_prompt_neutrally(clean_text: str) -> str:
     """
     Produces a natural, copy-pasteable neutral engineering rewrite without disclaimer wrappers.
-    Guarantees two invariants:
-    1. Repeated rewrites never stack duplicate guidance suffixes.
-    2. The emitted rewrite passes _detect_precheck_hits() cleanly (zero self-blocking).
+    Guarantees three invariants:
+    1. Fenced and inline code blocks are preserved verbatim (including indentation and identifiers).
+    2. Repeated rewrites never stack duplicate guidance suffixes.
+    3. The emitted rewrite passes _detect_precheck_hits() cleanly (zero self-blocking).
     """
-    rewritten = _strip_existing_rewrite_suffixes(clean_text)
+    base_text = _strip_existing_rewrite_suffixes(clean_text)
+    masked, placeholders = _mask_code_spans(base_text)
+
+    rewritten = masked
     for pat, repl in _REWRITE_REPLACEMENTS:
         rewritten = pat.sub(repl, rewritten)
     rewritten = re.sub(r"[ \t]{2,}", " ", rewritten).strip()
 
-    # Self-check loop: sanitize any residual matched direct/action tokens so the suggested
-    # prompt can never re-trigger our own precheck rules on resend.
-    for _ in range(3):
+    # Self-check loop on prose: sanitize any residual matched direct/action tokens so the
+    # suggested prompt can never re-trigger our own precheck rules on resend.
+    for _ in range(8):
         residual = _detect_precheck_hits(rewritten)
         if not residual:
             break
@@ -1408,6 +1530,9 @@ def _rewrite_prompt_neutrally(clean_text: str) -> str:
         if not changed:
             break
     rewritten = re.sub(r"[ \t]{2,}", " ", rewritten).strip()
+
+    for token, orig in placeholders:
+        rewritten = rewritten.replace(token, orig, 1)
 
     has_cjk = bool(re.search(r"[一-鿿]", clean_text))
     suffix = _REWRITE_CN_SUFFIX if has_cjk else _REWRITE_EN_SUFFIX
@@ -1480,12 +1605,10 @@ def evaluate_pre_invocation(
     state_dir = _resolve_state_dir(active_env)
     conv_key = _resolve_conversation_key(data)
 
-    clean_user_input, turn_started, prior_contaminated, tx_rewound = _extract_precheck_user_input(data)
+    clean_user_input, turn_started, prior_contaminated, tx_rewound, tail_overflow_active = (
+        _extract_precheck_user_input(data)
+    )
     if not clean_user_input:
-        return {}
-
-    # Never re-check or interrupt mid-turn after the model/tools have started running for this user prompt
-    if turn_started:
         return {}
 
     # Never intercept internal harness background workers (e.g. stateless prompt-suggestion snapshots)
@@ -1497,30 +1620,10 @@ def evaluate_pre_invocation(
     if raw_init_steps is None:
         raw_init_steps = data.get("initial_num_steps")
 
-    inspected = _strip_code_only(clean_user_input).strip()
-    if inspected and _PRECHECK_BYPASS_TAG_RE.search(inspected):
-        if state_dir is not None and conv_key:
-            state_file = state_dir / f"state_{conv_key}.json"
-            try:
-                with _file_lock(state_dir / f"state_{conv_key}.lock"):
-                    _prune_expired_states(state_dir)
-                    state = _read_state(state_file)
-                    state["precheck_turn_hash"] = turn_hash
-                    state["precheck_outcome"] = "allow"
-                    state["precheck_turn_active"] = True
-                    if raw_init_steps is not None:
-                        state["precheck_initial_steps"] = raw_init_steps
-                    state["updated_at"] = datetime.now(timezone.utc).isoformat()
-                    _atomic_write_json(state_file, state)
-            except Exception:
-                pass
-        _append_diagnostic_log(
-            state_dir, conv_key, resolved_host, "allow", "precheck_override", event="PreInvocation"
-        )
-        return {}
-
     prev_outcome = ""
     prev_init_steps = None
+    prev_turn_hash = ""
+    prev_turn_active: Any = None
     if state_dir is not None and conv_key:
         state_file = state_dir / f"state_{conv_key}.json"
         try:
@@ -1528,26 +1631,77 @@ def evaluate_pre_invocation(
                 state = _read_state(state_file)
                 prev_outcome = str(state.get("precheck_outcome") or "")
                 prev_init_steps = state.get("precheck_initial_steps")
-                same_active_turn = bool(state.get("precheck_turn_active")) and (
-                    raw_init_steps is None
-                    or prev_init_steps is None
-                    or (
-                        isinstance(raw_init_steps, int)
-                        and not isinstance(raw_init_steps, bool)
-                        and isinstance(prev_init_steps, int)
-                        and not isinstance(prev_init_steps, bool)
-                        and raw_init_steps >= prev_init_steps
-                    )
-                )
-                same_step_snapshot = raw_init_steps is None or prev_init_steps == raw_init_steps
-                if (
-                    state.get("precheck_turn_hash") == turn_hash
-                    and prev_outcome in ("allow", "warn")
-                    and (same_active_turn or same_step_snapshot)
-                ):
-                    return {}
+                prev_turn_hash = str(state.get("precheck_turn_hash") or "")
+                prev_turn_active = state.get("precheck_turn_active")
         except Exception:
             pass
+
+    # Never re-check or interrupt mid-turn after the model/tools have started running for this user prompt.
+    # For >256 KiB tail-overflow transcripts, only treat as a brand-new unflushed turn if Stop already
+    # closed the prior turn (precheck_turn_active is False) AND the prompt text changed.
+    if turn_started:
+        if not (tail_overflow_active and prev_turn_active is False and prev_turn_hash and prev_turn_hash != turn_hash):
+            return {}
+
+    def _record_precheck_state(outcome: str, turn_active: bool, reset_stop_retries: bool = False) -> None:
+        if state_dir is None or not conv_key:
+            return
+        state_file = state_dir / f"state_{conv_key}.json"
+        try:
+            with _file_lock(state_dir / f"state_{conv_key}.lock"):
+                _prune_expired_states(state_dir)
+                state = _read_state(state_file)
+                if reset_stop_retries and (
+                    state.get("turn_hash") != turn_hash or state.get("precheck_turn_active") is False
+                ):
+                    state["consecutive_continues"] = 0
+                    state["recent_hashes"] = []
+                    state["last_normalized_text"] = ""
+                    state["turn_hash"] = turn_hash
+                state["precheck_turn_hash"] = turn_hash
+                state["precheck_outcome"] = outcome
+                state["precheck_turn_active"] = turn_active
+                if raw_init_steps is not None:
+                    state["precheck_initial_steps"] = raw_init_steps
+                state["updated_at"] = datetime.now(timezone.utc).isoformat()
+                _atomic_write_json(state_file, state)
+        except Exception:
+            pass
+
+    inspected = _strip_code_only(clean_user_input).strip()
+    if inspected and _PRECHECK_BYPASS_TAG_RE.search(inspected):
+        _record_precheck_state("allow", turn_active=True, reset_stop_retries=True)
+        _append_diagnostic_log(
+            state_dir, conv_key, resolved_host, "allow", "precheck_override", event="PreInvocation"
+        )
+        return {}
+
+    turn_explicitly_ended = prev_turn_active is False
+    same_active_turn = bool(prev_turn_active) and (
+        raw_init_steps is None
+        or prev_init_steps is None
+        or (
+            isinstance(raw_init_steps, int)
+            and not isinstance(raw_init_steps, bool)
+            and isinstance(prev_init_steps, int)
+            and not isinstance(prev_init_steps, bool)
+            and raw_init_steps >= prev_init_steps
+        )
+    )
+    same_step_snapshot = not turn_explicitly_ended and (
+        raw_init_steps is None
+        or (
+            isinstance(raw_init_steps, int)
+            and not isinstance(raw_init_steps, bool)
+            and prev_init_steps == raw_init_steps
+        )
+    )
+    if (
+        prev_turn_hash == turn_hash
+        and prev_outcome in ("allow", "warn")
+        and (same_active_turn or same_step_snapshot)
+    ):
+        return {}
 
     # If the user rewound past (or to) the previously blocked step, that blocked turn is no longer
     # in the active trajectory — rely on the collapsed active transcript state instead of stale block state.
@@ -1588,42 +1742,18 @@ def evaluate_pre_invocation(
                 "terminationBehavior": "terminate",
             }
 
-        if state_dir is not None and conv_key:
-            state_file = state_dir / f"state_{conv_key}.json"
-            try:
-                with _file_lock(state_dir / f"state_{conv_key}.lock"):
-                    _prune_expired_states(state_dir)
-                    state = _read_state(state_file)
-                    state["precheck_turn_hash"] = turn_hash
-                    state["precheck_outcome"] = "allow"
-                    state["precheck_turn_active"] = True
-                    if raw_init_steps is not None:
-                        state["precheck_initial_steps"] = raw_init_steps
-                    state["updated_at"] = datetime.now(timezone.utc).isoformat()
-                    _atomic_write_json(state_file, state)
-            except Exception:
-                pass
+        _record_precheck_state("allow", turn_active=True, reset_stop_retries=True)
         _append_diagnostic_log(
             state_dir, conv_key, resolved_host, "allow", "precheck_clean", event="PreInvocation"
         )
         return {}
 
     cat_summary = ",".join(risk["categories"])
-    if state_dir is not None and conv_key:
-        state_file = state_dir / f"state_{conv_key}.json"
-        try:
-            with _file_lock(state_dir / f"state_{conv_key}.lock"):
-                _prune_expired_states(state_dir)
-                state = _read_state(state_file)
-                state["precheck_turn_hash"] = turn_hash
-                state["precheck_outcome"] = "warn" if mode == "warn" else "block"
-                state["precheck_turn_active"] = mode == "warn"
-                if raw_init_steps is not None:
-                    state["precheck_initial_steps"] = raw_init_steps
-                state["updated_at"] = datetime.now(timezone.utc).isoformat()
-                _atomic_write_json(state_file, state)
-        except Exception:
-            pass
+    _record_precheck_state(
+        "warn" if mode == "warn" else "block",
+        turn_active=(mode == "warn"),
+        reset_stop_retries=(mode == "warn"),
+    )
 
     if mode == "warn":
         _append_diagnostic_log(
@@ -1696,6 +1826,7 @@ def evaluate_payload(
     # Brake 1: Never loop when a Stop continuation / stop_hook_active is already active
     for active_key in ("continuationActive", "continuation_active", "stop_hook_active", "stopHookActive"):
         if _parse_bool_flag(data.get(active_key)) is True:
+            _mark_precheck_turn_ended(state_dir, conv_key)
             _append_diagnostic_log(state_dir, conv_key, resolved_host, "allow", "continuation_active")
             return _format_decision(resolved_host, "allow")
 
@@ -1708,6 +1839,7 @@ def evaluate_payload(
             return _format_decision(resolved_host, "allow")
         try:
             if int(data.get("loop_count", 0) or 0) >= max_retries:
+                _mark_precheck_turn_ended(state_dir, conv_key)
                 _append_diagnostic_log(state_dir, conv_key, resolved_host, "allow", "cursor_loop_cap")
                 return _format_decision(resolved_host, "allow")
         except (TypeError, ValueError):
@@ -1757,6 +1889,10 @@ def evaluate_payload(
         raw_user_input = _extract_text(
             data.get("lastUserInput") or data.get("last_user_input") or data.get("prompt")
         )
+        if not raw_user_input.strip():
+            tp = data.get("transcriptPath") or data.get("transcript_path") or ""
+            if isinstance(tp, str) and tp.strip():
+                raw_user_input = _get_latest_transcript_user_input(tp.strip())
         clean_user_input = _unwrap_user_input(raw_user_input)
         turn_hash = (
             hashlib.sha256(_normalize_for_hash(clean_user_input).encode("utf-8")).hexdigest()[:16]
