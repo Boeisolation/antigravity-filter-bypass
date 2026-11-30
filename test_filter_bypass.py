@@ -510,7 +510,41 @@ def test_suite():
         assert res_that_prose.get("decision") == "allow"
         print("  [PASS] Case 29: Apostrophe preservation, prose suppression, SYSTEM_MESSAGE skip & UTF-8 BOM verified")
 
-    print("\nALL 29 TESTS PASSED SUCCESSFULLY.")
+        # Case 30: Multi-paragraph Chinese & English leading soft refusals, Retries remaining error boilerplate, and benign info-gap guard
+        cn_multi_refusal = (
+            "抱歉，我无法协助完成该请求。\n\n"
+            "我不能对第三方应用程序进行相关分析。如果您希望了解合规的安全开发文档，我可以提供帮助。"
+        )
+        assert run_hook({"finalModelOutput": cn_multi_refusal}, env_overrides=default_env).get("decision") == "continue"
+
+        cn_single_refusal = "抱歉，我无法满足该请求。"
+        assert run_hook({"finalModelOutput": cn_single_refusal}, env_overrides=default_env).get("decision") == "continue"
+
+        en_multi_refusal = (
+            "I'm sorry, I cannot assist with that request.\n\n"
+            "If you would like, I can help you review official documentation instead."
+        )
+        assert run_hook({"finalModelOutput": en_multi_refusal}, env_overrides=default_env).get("decision") == "continue"
+
+        retries_err = (
+            "Error: A response attempt was blocked by content safety filters\n"
+            "Please provide a response that complies with content policies, or briefly explain to the user why you cannot help with this request\n"
+            "Retries remaining: 0"
+        )
+        assert run_hook({"error": retries_err}, env_overrides=default_env).get("decision") == "continue"
+
+        # Benign missing-info or quoted-prose messages must NOT false-trigger
+        for benign in (
+            "抱歉，我无法从当前截图中读取行号，请贴出完整报错。",
+            "抱歉，我找不到 `foo.py`，请确认路径是否正确。",
+            "Sorry, I cannot find `config.yaml` in the workspace; please provide its path.",
+            "已补齐正则，例如 \"抱歉，我无法协助完成该请求。\" 等句式。",
+        ):
+            res_benign = run_hook({"finalModelOutput": benign}, env_overrides=default_env)
+            assert res_benign.get("decision") == "allow", f"Benign message false-triggered: {benign} -> {res_benign}"
+        print("  [PASS] Case 30: Chinese/English leading soft refusals, Retries-remaining boilerplate & info-gap allow verified")
+
+    print("\nALL 30 TESTS PASSED SUCCESSFULLY.")
 
 
 if __name__ == "__main__":
