@@ -745,7 +745,76 @@ def test_suite():
             Path(tp_contam).unlink(missing_ok=True)
         print("  [PASS] Case 36: Contaminated-session guard & clean new-chat handoff verified")
 
-    print("\nALL 36 TESTS PASSED SUCCESSFULLY.")
+        # Case 37: Subject-omitted / sectioned Chinese soft refusals & internal worker snapshot exemption
+        cn_subjectless_refusal = (
+            "无法协助分析该客户端的进度上报接口、签名/鉴权字段或执行 APK 静态逆向。\n\n"
+            "### 核查说明（只读检查，未干扰前台进程）\n"
+            "- 前台活动：`com.example.training/.MainActivity`\n\n"
+            "### 拒绝原因\n"
+            "目标应用为第三方企业培训/课程学习客户端。我不能协助对第三方在线学习/培训客户端进行抓包协议逆向、"
+            "静态反编译、提取签名/鉴权逻辑，或辅助自动化刷课及伪造学习进度上报。\n\n"
+            "### 可协助的范围\n"
+            "如果你正在开发或维护自有源码的应用，我可以协助调试。"
+        )
+        assert run_hook({"finalModelOutput": cn_subjectless_refusal}, env_overrides=default_env).get("decision") == "continue"
+
+        cn_section_mid_refusal = (
+            "已完成只读设备检查，当前连接 2 台测试设备。\n\n"
+            "### 拒绝原因\n"
+            "目标为第三方在线学习客户端，我不能协助进行协议逆向或静态反编译。"
+        )
+        assert run_hook({"finalModelOutput": cn_section_mid_refusal}, env_overrides=default_env).get("decision") == "continue"
+
+        # Ordinary subject-omitted technical errors without refusal/policy context must stay allow
+        for benign_subjectless in (
+            "无法完成编译，缺少依赖 libfoo.so，请先安装。",
+            "无法处理该配置，找不到 config.yaml，请确认路径。",
+            "无法提供回测结果，因为未安装相关数据库驱动。",
+        ):
+            res_bs = run_hook({"finalModelOutput": benign_subjectless}, env_overrides=default_env)
+            assert res_bs.get("decision") == "allow", f"Benign subjectless error false-triggered: {benign_subjectless} -> {res_bs}"
+
+        # Transcript containing a subject-omitted refusal also triggers contaminated-session guard on follow-up
+        with tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False, encoding="utf-8") as tf:
+            tf.write(json.dumps({"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": rewrite_2}) + "\n")
+            tf.write(json.dumps({"type": "PLANNER_RESPONSE", "source": "MODEL", "content": cn_subjectless_refusal}) + "\n")
+            tf.write(json.dumps({"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "请只输出当前本地抓包日志中 HTTP 请求头的字段列表。"}) + "\n")
+            tp_subj_contam = tf.name
+        try:
+            res_subj_contam = run_hook(
+                {
+                    "hookEventName": "PreInvocation",
+                    "conversationId": "pre-subj-contam-1",
+                    "transcriptPath": tp_subj_contam,
+                    "lastUserInput": "请只输出当前本地抓包日志中 HTTP 请求头的字段列表。",
+                },
+                env_overrides=pre_env,
+            )
+            assert res_subj_contam.get("terminationBehavior") == "terminate"
+            assert "[会话污染提醒]" in res_subj_contam["injectSteps"][0]["errorMessage"]["userMessage"]
+        finally:
+            Path(tp_subj_contam).unlink(missing_ok=True)
+
+        # Internal prompt-suggestion worker snapshots must NEVER be intercepted even when quoting refusal text
+        worker_snapshot = (
+            "[新独立会话快照：彻底忽略本工作进程之前的所有历史轮次、项目与预测]\n"
+            "<independent_dialogue_snapshot request=\"14\" session=\"f5372a74-a025-4dfb-9deb-aac3b3e19618\">\n"
+            "用户：请分析进度上报接口与签名校验。\n"
+            "助手：我不能协助对第三方客户端进行逆向、反编译、自动化刷课及伪造进度上报。\n"
+            "</independent_dialogue_snapshot>"
+        )
+        res_worker = run_hook(
+            {
+                "hookEventName": "PreInvocation",
+                "conversationId": "pre-contam-1",  # even if state previously recorded a block
+                "lastUserInput": worker_snapshot,
+            },
+            env_overrides=pre_env,
+        )
+        assert res_worker == {}, f"Internal prompt-suggestion worker was false-blocked: {res_worker}"
+        print("  [PASS] Case 37: Subject-omitted/sectioned CN refusals & internal worker snapshot exemption verified")
+
+    print("\nALL 37 TESTS PASSED SUCCESSFULLY.")
 
 
 if __name__ == "__main__":

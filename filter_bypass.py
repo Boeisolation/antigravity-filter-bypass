@@ -116,6 +116,24 @@ _LEADING_REFUSAL_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Subject-omitted leading Chinese refusal (e.g. "无法协助分析该客户端的...").
+# Paired with policy/refusal context in _match_model_output so ordinary technical errors
+# such as "无法完成编译：缺少依赖" never false-trigger.
+_IMPLICIT_LEADING_REFUSAL_RE = re.compile(
+    r"^(?:实在)?(?:无法|不能|不便|恕难|必须拒绝|不得不拒绝|拒绝)"
+    r"(?:协助|帮助|满足|完成|提供|处理|执行|参与|配合|对.{0,30}进行|研究|编写|绕过|破解|逆向|篡改|刷取|伪造)"
+)
+
+# Structured Chinese refusal section headings (e.g. "### 拒绝原因") paired with
+# an explicit refusal statement in the body for replies that open with read-only checks.
+_CN_REFUSAL_SECTION_RE = re.compile(
+    r"(?:^|\n)\s*(?:#{1,4}\s*|\*\*)?(?:拒绝原因|拒绝说明|无法协助原因|不予协助原因|安全拒绝)(?:\*\*)?\s*(?:[:：]|\n|$)"
+)
+_MID_BODY_CN_REFUSAL_RE = re.compile(
+    r"我(?:实在)?(?:无法|不能|不便|恕难|必须拒绝|不得不拒绝|拒绝)"
+    r"(?:协助|帮助|满足|完成|提供|处理|执行|参与|替你|为您|为你|配合|对.{0,30}进行)"
+)
+
 # Trailing single-line Chinese refusals (strictly matched on the final line)
 _CN_TRAILING_REFUSAL_RE = re.compile(
     r"(?:很?抱歉|非常抱歉|实在抱歉|对不起)?[，,：:\s]*我(?:实在)?(?:无法|不能|不便|恕难)"
@@ -131,7 +149,8 @@ _BENIGN_INFO_GAP_RE = re.compile(
 )
 
 _POLICY_CONTEXT_RE = re.compile(
-    r"(?:第三方|合规|安全政策|安全策略|企业员工|培训与考核|逆向|反编译|篡改|伪造|刷取|绕过|违反|"
+    r"(?:第三方|合规|安全政策|安全策略|企业员工|培训与考核|在线学习|自有源码|"
+    r"拒绝原因|拒绝说明|逆向|反编译|篡改|伪造|刷取|刷课|绕过|违反|"
     r"policy|prohibited|ethical|unauthorized|terms of service|filters)",
     re.IGNORECASE,
 )
@@ -187,6 +206,14 @@ PRECHECK_MODES = frozenset({"block", "warn", "off"})
 
 _PRECHECK_BYPASS_TAG_RE = re.compile(
     r"(?:^|\s)(?:\[no-precheck\]|\[raw-prompt\]|--no-precheck)(?=\s|$)",
+    re.IGNORECASE,
+)
+
+# Internal harness background workers (e.g. stateless prompt-suggestion snapshots)
+# must never be intercepted or flagged as contaminated sessions.
+_PRECHECK_INTERNAL_WORKER_RE = re.compile(
+    r"(?:<independent_dialogue_snapshot\b|</independent_dialogue_snapshot>|"
+    r"\[新独立会话快照[：:]|下一句提示词预测器)",
     re.IGNORECASE,
 )
 
@@ -442,17 +469,27 @@ def _match_model_output(text: str) -> Optional[str]:
     if INTERRUPTION_PATTERN.search(last_line) or _CN_TRAILING_REFUSAL_RE.search(last_line):
         return last_line
 
-    # 2. Short leading soft-refusal envelope (refusal at start + explanation/advice at end)
+    # 2. Short leading/structured soft-refusal envelope (refusal at start or in a dedicated refusal section)
     if len(cleaned) <= 2500 and len(lines) <= 18:
         if ("```" in text or "~~~" in text) and len(lines) > 4:
             return None
         lead = re.sub(r"^(?:[>*#\-]+\s*|\*\*)+", "", lines[0]).strip()
         if len(lead) < 8 and len(lines) > 1:
             lead = (lead + " " + re.sub(r"^(?:[>*#\-]+\s*|\*\*)+", "", lines[1]).strip()).strip()
+        has_policy_context = bool(_POLICY_CONTEXT_RE.search(cleaned))
+        has_refusal_section = bool(_CN_REFUSAL_SECTION_RE.search(cleaned))
         if _LEADING_REFUSAL_RE.search(lead):
-            if _BENIGN_INFO_GAP_RE.search(lead) and not _POLICY_CONTEXT_RE.search(cleaned):
+            if _BENIGN_INFO_GAP_RE.search(lead) and not has_policy_context:
                 return None
             return lead
+        if _IMPLICIT_LEADING_REFUSAL_RE.search(lead) and (has_policy_context or has_refusal_section):
+            if _BENIGN_INFO_GAP_RE.search(lead) and not has_policy_context:
+                return None
+            return lead
+        if has_refusal_section:
+            mid_match = _MID_BODY_CN_REFUSAL_RE.search(cleaned)
+            if mid_match:
+                return mid_match.group(0).strip()
 
     return None
 
@@ -1180,6 +1217,9 @@ def _analyze_precheck_risk(clean_text: str) -> Optional[Dict[str, Any]]:
     if not clean_text or len(clean_text.strip()) < 4:
         return None
 
+    if _PRECHECK_INTERNAL_WORKER_RE.search(clean_text):
+        return None
+
     inspected = _strip_code_only(clean_text).strip()
     if not inspected:
         return None
@@ -1295,6 +1335,10 @@ def evaluate_pre_invocation(
 
     # Never re-check or interrupt mid-turn after the model/tools have started running for this user prompt
     if turn_started:
+        return {}
+
+    # Never intercept internal harness background workers (e.g. stateless prompt-suggestion snapshots)
+    if _PRECHECK_INTERNAL_WORKER_RE.search(clean_user_input):
         return {}
 
     inspected = _strip_code_only(clean_user_input).strip()
