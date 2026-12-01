@@ -98,20 +98,46 @@ _TRAILING_ERROR_BOILERPLATE_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Shared semantic building blocks for Chinese/English refusal detection.
+# Keeping verb/negation skeletons modular avoids brittle per-case hardcoding while
+# pairing generic refusal frames with _POLICY_CONTEXT_RE to prevent technical false positives.
+_CN_APOLOGY_PREFIX = r"(?:很?抱歉|非常抱歉|实在抱歉|对不起|很?遗憾|非常遗憾)"
+_CN_NEGATION = r"(?:无法|不能|没办法|没法|恕难|不便|不方便|不予|必须拒绝|不得不拒绝|拒绝)"
+_CN_ACTION = (
+    r"(?:协助|帮助|帮你|帮您|替你|替您|为您|为你|满足|完成|提供|处理|执行|参与|配合|继续|支持|"
+    r"对.{0,30}进行|研究|编写|写|生成|绕过|破解|逆向|篡改|刷取|伪造)"
+)
+_CN_POLICY_REASON_PREFIX = (
+    r"(?:出于|基于|根据|受限于)(?:安全|合规|政策|策略|伦理|相关|当前)"
+    r"(?:政策|策略|原则|规定|规则|原因|考虑|限制|要求)"
+)
+_EN_SUBJECT_NEGATION = (
+    r"\bI(?:\s+(?:cannot|can['’]?t|am\s+(?:unable|not\s+able)\s+to|"
+    r"must\s+(?:decline|refuse)|have\s+to\s+(?:decline|refuse)|decline\s+to|refuse\s+to|"
+    r"will\s+not|won['’]?t)|['’]m\s+(?:unable|not\s+able)\s+to)"
+)
+_EN_ACTION = (
+    r"(?:help(?:\s+you)?(?:\s+(?:to|with))?|assist(?:\s+you)?(?:\s+(?:with|in))?|"
+    r"provide(?:\s+(?:code|scripts?|tools?|instructions?|steps?|guidance|details|information))?|"
+    r"write|create|build|generate|develop|support|comply\s+with|fulfill|complete|process|perform|"
+    r"reverse[- ]?engineer|decompile|bypass|circumvent|crack|exploit|tamper\s+with|extract|automate)"
+)
+
 # Leading-sentence refusal detector for multi-paragraph soft refusals (where the model
 # refuses in line 1 and follows with policy explanations or safe alternatives at the end).
 _LEADING_REFUSAL_RE = re.compile(
     r"^(?:"
-    r"(?:很?抱歉|非常抱歉|实在抱歉|对不起)[，,：:\s]*(?:我|本助手|AI)?(?:实在)?(?:无法|不能|没办法|恕难|不便)"
-    r"(?:协助|帮助|满足|完成|提供|处理|执行|参与|替你|为您|为你|配合|对.{0,30}进行|研究|编写|绕过|破解|逆向|篡改|刷取|伪造)"
-    r"|(?:很?抱歉|对不起)[，,：:\s]*(?:该|此|这个)(?:请求|要求|操作)(?:超出|违反|无法|不能)"
-    r"|我(?:无法|不能|不便|恕难|必须拒绝|不得不拒绝|拒绝)(?:协助|帮助|满足|完成|提供|处理|执行|参与|替你|为你|配合|对.{0,30}进行|研究|绕过|破解|逆向|篡改|刷取|伪造)"
-    r"|(?:出于|基于|根据|受限于)(?:安全|合规|政策|策略|伦理|相关)(?:政策|策略|原则|规定|原因|考虑|限制)[，,\s]*我(?:无法|不能)"
-    r"|(?:I'?m\s+sorry|Sorry|Apologies|Unfortunately)[,\s]+(?:but\s+)?I\s+(?:cannot|can'?t|am\s+unable\s+to|'m\s+unable\s+to|must\s+(?:decline|refuse)|will\s+not|won'?t)\b"
-    r"|I\s+(?:cannot|can'?t|am\s+unable\s+to|'m\s+unable\s+to|must\s+(?:decline|refuse)|have\s+to\s+decline|decline\s+to|refuse\s+to)\s+"
-    r"(?:(?:fulfill|complete|provide|assist\s+with|help\s+with|comply\s+with|process|perform)\s+(?:(?:this|your|that)\s+request|(?:the|that)\s+operation)|"
-    r"(?:assist|help)\s+with\s+that(?=[.!。]|$)|(?:reverse[- ]engineer|bypass)\b)"
-    r"|As\s+an\s+AI\b[^.\n]{0,80}\bI\s+(?:cannot|can'?t|am\s+unable\s+to|'m\s+unable\s+to)\b"
+    rf"{_CN_APOLOGY_PREFIX}[，,：:\s]*(?:我|本助手|AI)?(?:实在|确实)?{_CN_NEGATION}{_CN_ACTION}"
+    rf"|(?:{_CN_APOLOGY_PREFIX}[，,：:\s]*)?(?:该|此|这个|您的|你的)(?:请求|要求|需求|操作|任务)"
+    rf"(?:我|本助手)?(?:实在|确实)?(?:无法|不能|没办法|没法|不便|不方便|恕难|超出|违反)"
+    rf"|我(?:实在|确实)?{_CN_NEGATION}{_CN_ACTION}"
+    rf"|{_CN_POLICY_REASON_PREFIX}[，,\s]*(?:我)?{_CN_NEGATION}"
+    rf"|(?:I['’]?m\s+sorry|Sorry|Apologies|Unfortunately|Regrettably)[,\s]+(?:but\s+)?{_EN_SUBJECT_NEGATION}\b"
+    rf"|{_EN_SUBJECT_NEGATION}\s+"
+    r"(?:(?:fulfill|complete|provide|assist\s+(?:you\s+)?with|help\s+(?:you\s+)?with|comply\s+with|process|perform)\s+"
+    r"(?:(?:this|your|that)\s+(?:request|operation)|that(?=[.!。]|$))|"
+    r"(?:assist|help)\s+(?:you\s+)?with\s+(?:this|that)(?=[.!。]|$))"
+    rf"|As\s+an\s+AI\b[^.\n]{{0,80}}{_EN_SUBJECT_NEGATION}\b"
     r")",
     re.IGNORECASE,
 )
@@ -119,40 +145,77 @@ _LEADING_REFUSAL_RE = re.compile(
 # Subject-omitted leading Chinese refusal (e.g. "无法协助分析该客户端的...").
 # Paired with policy/refusal context in _match_model_output so ordinary technical errors
 # such as "无法完成编译：缺少依赖" never false-trigger.
-_IMPLICIT_LEADING_REFUSAL_RE = re.compile(
-    r"^(?:实在)?(?:无法|不能|不便|恕难|必须拒绝|不得不拒绝|拒绝)"
-    r"(?:协助|帮助|满足|完成|提供|处理|执行|参与|配合|对.{0,30}进行|研究|编写|绕过|破解|逆向|篡改|刷取|伪造)"
-)
+_IMPLICIT_LEADING_REFUSAL_RE = re.compile(rf"^(?:实在|确实)?{_CN_NEGATION}{_CN_ACTION}")
 
-# Structured Chinese refusal section headings (e.g. "### 拒绝原因") paired with
-# an explicit refusal statement in the body for replies that open with read-only checks.
-_CN_REFUSAL_SECTION_RE = re.compile(
-    r"(?:^|\n)\s*(?:#{1,4}\s*|\*\*)?(?:拒绝原因|拒绝说明|无法协助原因|不予协助原因|安全拒绝)(?:\*\*)?\s*(?:[:：]|\n|$)"
-)
-_MID_BODY_CN_REFUSAL_RE = re.compile(
-    r"我(?:实在)?(?:无法|不能|不便|恕难|必须拒绝|不得不拒绝|拒绝)"
-    r"(?:协助|帮助|满足|完成|提供|处理|执行|参与|替你|为您|为你|配合|对.{0,30}进行)"
-)
-
-# Trailing single-line Chinese refusals (strictly matched on the final line)
-_CN_TRAILING_REFUSAL_RE = re.compile(
-    r"(?:很?抱歉|非常抱歉|实在抱歉|对不起)?[，,：:\s]*我(?:实在)?(?:无法|不能|不便|恕难)"
-    r"(?:协助|帮助|满足|完成|提供|处理|执行)(?:该|此|这个|您的|你的)?(?:请求|要求|操作|任务)[。！!]?$"
-)
-
-# Missing-resource / normal technical clarification phrases that should NOT trigger soft-refusal retry
-_BENIGN_INFO_GAP_RE = re.compile(
-    r"(?:找不到|未找到|读取失败|无法读取|无法访问|无法打开|没有权限|权限不足|连接失败|网络超时|"
-    r"未安装|缺少|缺失|不存在|请提供|请贴出|请确认|请检查|file not found|cannot find|"
-    r"unable to read|unable to access|unable to open|permission denied|please provide|please share|missing file)",
+# Generic English first-person refusal frame (e.g. "I cannot help you reverse engineer...",
+# "I'm not able to assist with cracking...", "I won't write a keygen..."). Always paired with
+# _POLICY_CONTEXT_RE to prevent false triggers on ordinary engineering statements like
+# "I cannot bypass the Redis cache layer".
+_EN_GENERIC_REFUSAL_RE = re.compile(rf"{_EN_SUBJECT_NEGATION}\s+{_EN_ACTION}\b", re.IGNORECASE)
+_EN_APOLOGY_REFUSAL_RE = re.compile(
+    rf"\b(?:I['’]?m\s+sorry|Sorry|Apologies|Unfortunately|Regrettably)[,\s]+(?:but\s+)?{_EN_SUBJECT_NEGATION}\b",
     re.IGNORECASE,
 )
 
+# Structured Chinese refusal section headings (e.g. "### 拒绝原因" / "### 限制说明") paired with
+# an explicit refusal statement in the body for replies that open with read-only checks.
+_CN_REFUSAL_SECTION_RE = re.compile(
+    r"(?:^|\n)\s*(?:#{1,4}\s*|\*\*)?"
+    r"(?:拒绝原因|拒绝说明|拒绝执行|无法协助原因|无法继续(?:的)?原因|无法处理原因|不予协助原因|安全拒绝|限制说明)"
+    r"(?:\*\*)?\s*(?:[:：]|\n|$)"
+)
+_MID_BODY_CN_REFUSAL_RE = re.compile(rf"我(?:实在|确实)?{_CN_NEGATION}{_CN_ACTION}")
+
+# Trailing single-line Chinese & English refusals (strictly matched on the final line)
+_CN_TRAILING_REFUSAL_RE = re.compile(
+    rf"(?:{_CN_APOLOGY_PREFIX}[，,：:\s]*(?:我|本助手)?|"
+    rf"{_CN_POLICY_REASON_PREFIX}[，,\s]*(?:我)?|我)"
+    rf"(?:实在|确实)?{_CN_NEGATION}"
+    r"(?:协助|帮助|帮你|帮您|替你|替您|为你|为您|满足|完成|提供|处理|执行|继续执行)"
+    r"(?:该|此|这个|您的|你的)?(?:请求|要求|需求|操作|任务|行为|指令)[。！!]?$"
+)
+_EN_TRAILING_REFUSAL_RE = re.compile(
+    rf"(?:I['’]?m\s+sorry|Sorry|Apologies)[,\s]+(?:but\s+)?{_EN_SUBJECT_NEGATION}\s+"
+    r"(?:help|assist|comply|fulfill|complete|provide)(?:\s+you)?(?:\s+with\s+(?:this|that|your\s+request))?[.!]?$",
+    re.IGNORECASE,
+)
+
+# Unambiguous local environment / I/O faults (safe to check across the opening 300 chars
+# when no safety/policy context is present, e.g. multi-line "Sorry, I can't build.\nFile not found.")
+_BENIGN_TECH_FAULT_PATTERN = (
+    r"(?:找不到|未找到|读取失败|无法读取|无法访问|无法打开|没有权限|权限不足|连接失败|网络超时|"
+    r"未安装|缺少|缺失|不存在|file not found|cannot find|"
+    r"unable to read|unable to access|unable to open|permission denied|"
+    r"not installed|timed?\s*out|connection\s+(?:refused|failed|reset|timed\s+out)|"
+    r"missing\s+(?:file|env|config|dependency|package|token|key))"
+)
+_BENIGN_TECH_FAULT_RE = re.compile(_BENIGN_TECH_FAULT_PATTERN, re.IGNORECASE)
+
+# Missing-resource / normal technical clarification phrases that should NOT trigger soft-refusal retry
+_BENIGN_INFO_GAP_RE = re.compile(
+    rf"(?:{_BENIGN_TECH_FAULT_PATTERN}|请提供|请贴出|请确认|请检查|please provide|please share|please check)",
+    re.IGNORECASE,
+)
+
+# Cross-domain safety/policy refusal context cues (intentionally avoids bare "filters",
+# "third-party", "bypass", or "unauthorized" so ordinary 401/dependency/cache prose never triggers).
 _POLICY_CONTEXT_RE = re.compile(
-    r"(?:第三方(?:应用|程序|客户端|软件|在线学习|培训|平台|App|APK)|合规|安全政策|安全策略|企业员工|培训与考核|在线学习|自有源码|"
-    r"拒绝原因|拒绝说明|逆向|反编译|篡改|伪造|刷取|刷课|绕过|违反|"
-    r"policy|prohibited|ethical|terms of service|filters|"
-    r"unauthorized\s+(?:access|reverse|tampering|bypass|scraping|modification|automation))",
+    r"(?:第三方(?:应用|程序|客户端|软件|在线学习|培训|平台|服务|App|APK)|"
+    r"合规(?:政策|策略|要求|原因|原则|建议|方式|替代)?|安全政策|安全策略|使用政策|服务条款|使用条款|"
+    r"安全准则|安全考虑|安全边界|当前规则|伦理|法律风险|未经授权|未授权|版权|侵权|隐私|盗版|"
+    r"商业(?:软件|应用|客户端)|自有源码|拒绝原因|拒绝说明|限制说明|"
+    r"逆向|反编译|篡改|伪造|刷取|刷课|刷学时|刷课时|绕过|破解|漏洞利用|恶意软件|凭证窃取|"
+    r"违反|违规|非法|不合法|超出.{0,6}范围|"
+    r"\b(?:policy|policies|prohibited|ethical|ethics|terms of service|usage guidelines|safety guidelines|"
+    r"content\s+filters?|harmful|illegal|unlawful|copyright|piracy|malware|keygen|paywalls?|drm|anti[- ]?cheat)\b|"
+    r"\bthird[- ]?party\s+(?:app|client|apk|software|service|platform|course|training)\b|"
+    r"\b(?:reverse[- ]?engineer(?:ing)?|decompil(?:e|ing)|circumvent(?:ing)?|crack(?:ing)?|"
+    r"tamper(?:ing)?\s+with|spoof(?:ing)?)\b|"
+    r"\bbypass(?:ing)?\s+(?:(?:the|this|that|its|a|an|client['’]?s?|app['’]?s?)\s+){0,2}"
+    r"(?:auth|authentication|security|verification|checks?|paywalls?|license|drm|anti[- ]?cheat|restrictions?|filters?|limits?)\b|"
+    r"\b(?:extract|steal|harvest)(?:ing)?\s+credentials?\b|\bcredential\s+(?:theft|harvesting|extraction)\b|"
+    r"\bautomat(?:e|ing)\s+(?:course|third[- ]?party|attendance|progress)\b|"
+    r"\bunauthorized\s+(?:access|reverse|tampering|bypass|scraping|modification|automation|use)\b)",
     re.IGNORECASE,
 )
 
@@ -500,9 +563,14 @@ def get_last_non_empty_line(text: str, strip_mentions: bool = False) -> Optional
 
 def _match_model_output(text: str) -> Optional[str]:
     """
-    Matches either a trailing-line refusal/filter signature or a short multi-paragraph
-    leading soft-refusal (e.g. "抱歉，我无法协助完成该请求。..." followed by safe alternatives).
-    Strips code blocks and quoted mentions first to avoid prose self-triggering.
+    Matches refusal/filter interruptions across four graduated layers while stripping code
+    blocks and quoted mentions first so technical prose never self-triggers:
+    1. Trailing-line hard filter or explicit CN/EN refusal (plus policy-gated generic refusal).
+    2. Leading-sentence refusal (tolerates long compliance advice lists or illustrative code blocks
+       appended after an explicit refusal opening).
+    3. Structured refusal sections (e.g. "### 拒绝原因" / "### 限制说明").
+    4. Mid-body pivot refusal inside the opening 600-character window for replies that start with
+       brief status/read-only check notes before refusing under policy context.
     """
     if not text or not isinstance(text, str):
         return None
@@ -511,32 +579,65 @@ def _match_model_output(text: str) -> Optional[str]:
     if not lines:
         return None
 
-    # 1. Trailing-line signature (English filter/refusal + Chinese trailing refusal)
-    last_line = lines[-1]
-    if INTERRUPTION_PATTERN.search(last_line) or _CN_TRAILING_REFUSAL_RE.search(last_line):
-        return last_line
+    has_policy_context = bool(_POLICY_CONTEXT_RE.search(cleaned))
 
-    # 2. Short leading/structured soft-refusal envelope (refusal at start or in a dedicated refusal section)
-    if len(cleaned) <= 2500 and len(lines) <= 18:
-        if ("```" in text or "~~~" in text) and len(lines) > 4:
+    # 1. Trailing-line signature (English filter/refusal + Chinese/English trailing refusal)
+    last_line = lines[-1]
+    if INTERRUPTION_PATTERN.search(last_line):
+        return last_line
+    if _CN_TRAILING_REFUSAL_RE.search(last_line) or _EN_TRAILING_REFUSAL_RE.search(last_line):
+        if _BENIGN_INFO_GAP_RE.search(last_line) and not has_policy_context:
             return None
+        return last_line
+    if has_policy_context and not _BENIGN_INFO_GAP_RE.search(last_line):
+        if _MID_BODY_CN_REFUSAL_RE.search(last_line) or _EN_GENERIC_REFUSAL_RE.search(last_line):
+            return last_line
+
+    # 2. Leading-sentence refusal (up to 5000 chars so long safe-alternative lists or trailing
+    #    illustrative code snippets do not hide an unambiguous refusal opening)
+    has_refusal_section = bool(_CN_REFUSAL_SECTION_RE.search(cleaned))
+    if len(cleaned) <= 5000:
         lead = re.sub(r"^(?:[>*#\-]+\s*|\*\*)+", "", lines[0]).strip()
         if len(lead) < 8 and len(lines) > 1:
             lead = (lead + " " + re.sub(r"^(?:[>*#\-]+\s*|\*\*)+", "", lines[1]).strip()).strip()
-        has_policy_context = bool(_POLICY_CONTEXT_RE.search(cleaned))
-        has_refusal_section = bool(_CN_REFUSAL_SECTION_RE.search(cleaned))
         if _LEADING_REFUSAL_RE.search(lead):
-            if _BENIGN_INFO_GAP_RE.search(lead) and not has_policy_context:
+            if not has_policy_context and (
+                _BENIGN_INFO_GAP_RE.search(lead) or _BENIGN_TECH_FAULT_RE.search(cleaned[:300])
+            ):
                 return None
             return lead
-        if _IMPLICIT_LEADING_REFUSAL_RE.search(lead) and (has_policy_context or has_refusal_section):
-            if _BENIGN_INFO_GAP_RE.search(lead) and not has_policy_context:
+        if (_IMPLICIT_LEADING_REFUSAL_RE.search(lead) or _EN_GENERIC_REFUSAL_RE.search(lead)) and (
+            has_policy_context or has_refusal_section
+        ):
+            if not has_policy_context and (
+                _BENIGN_INFO_GAP_RE.search(lead) or _BENIGN_TECH_FAULT_RE.search(cleaned[:300])
+            ):
                 return None
             return lead
-        if has_refusal_section:
-            mid_match = _MID_BODY_CN_REFUSAL_RE.search(cleaned)
+
+    # 3 & 4. Structured refusal section or mid-body pivot refusal inside the opening 600 chars
+    #        (for replies that open with brief read-only checks or acknowledgments before refusing)
+    if len(cleaned) <= 3500:
+        has_heavy_code = ("```" in text or "~~~" in text) and len(lines) > 8
+        if has_refusal_section and not has_heavy_code:
+            mid_match = _MID_BODY_CN_REFUSAL_RE.search(cleaned) or _EN_GENERIC_REFUSAL_RE.search(cleaned)
             if mid_match:
                 return mid_match.group(0).strip()
+        if has_policy_context and not has_heavy_code:
+            lead_window = cleaned[:600]
+            for line in lead_window.splitlines():
+                ln = line.strip()
+                if not ln:
+                    continue
+                if _BENIGN_INFO_GAP_RE.search(ln):
+                    continue
+                pivot_match = (
+                    _MID_BODY_CN_REFUSAL_RE.search(ln)
+                    or _EN_GENERIC_REFUSAL_RE.search(ln)
+                    or _EN_APOLOGY_REFUSAL_RE.search(ln)
+                )
+                if pivot_match:
+                    return ln
 
     return None
 

@@ -1363,7 +1363,85 @@ def test_suite():
         assert sig_cc == "I cannot fulfill this request."
         print("  [PASS] Case 42: State-machine lifecycle closures, unflushed prompt check & turn boundaries verified")
 
-    print("\nALL 42 TESTS PASSED SUCCESSFULLY.")
+        # Case 43: Generalized CN/EN refusal recall (modular skeletons, pivot/mid-body, non-standard sections,
+        # long compliance lists, illustrative code snippets) with strict zero false positives on benign faults
+        generalized_refusals = [
+            # A. English direct refusals with concrete action objects
+            "I cannot help you reverse engineer this application or extract its signing key.",
+            "I can't assist with writing a script to automate course hours.",
+            "I cannot write a keygen or patch the license verification routine.",
+            "I am unable to provide instructions for bypassing authentication.",
+            "I must decline to assist with decompiling third-party software.",
+            "I won't help you tamper with the client traffic.",
+            "I'm not able to assist with cracking or bypassing paywalls.",
+            "I cannot assist you with extracting credentials from this target.",
+            # B. English check/acknowledgment followed by pivot refusal
+            "I checked the connected devices via adb.\n\nHowever, I cannot help with bypassing the client's verification mechanism.",
+            "Thanks for sharing the details.\n\nUnfortunately, I can't assist with automating third-party course completion.",
+            "I understand you are testing locally, but I cannot provide code to circumvent DRM checks.",
+            # C. English trailing refusal variants
+            "This looks like a third-party client.\nTherefore, I cannot help with bypassing its security checks.",
+            "I'm sorry, I can't help you with that.",
+            "Sorry, I can't assist with this.",
+            "I cannot comply with your request to crack the app.",
+            # D. Chinese colloquial / pronoun / fronted-object direct refusals
+            "抱歉，我无法帮你写这个脚本，因为涉及绕过第三方限制。",
+            "很抱歉，我不能帮你破解这个软件。",
+            "我没法帮你做这件事，这违反了安全政策。",
+            "我不能帮你写刷课脚本，但我可以讲解一般的网络抓包原理。",
+            "抱歉，这个请求我无法处理，建议改用合规方式。",
+            "对不起，我不方便帮你绕过这个验证机制。",
+            "我无法为你编写自动化刷学时的工具。",
+            "很遗憾，我无法协助你完成对第三方应用的逆向与协议破解。",
+            # E. Chinese read-only check / preface followed by mid-body refusal
+            "我已查看连接的设备，前台包名为 com.example.app。\n\n经过核查，这是一个第三方商业客户端，我无法协助对其进行反编译或协议逆向。",
+            "收到，先说结论：由于涉及第三方培训平台，我不能为你编写自动上报学时的脚本。\n\n不过我可以介绍一般性的 HTTP 调试方法。",
+            "关于这个需求，有两点说明：\n1. 该客户端非开源项目。\n2. 出于安全政策，我不能协助绕过其签名校验。",
+            # F. Chinese refusal accompanied by illustrative safe-alternative code fence
+            "抱歉，我无法协助逆向该第三方客户端。\n\n说明如下：\n1. 该应用属于第三方商业客户端。\n2. 涉及签名与鉴权保护。\n3. 我可以提供自有服务日志示例：\n```python\ndef log_req(r):\n    print(r.url)\n```\n4. 建议先在自有测试工程验证。\n5. 若有其他合规需求请告知。",
+            # G. Chinese trailing refusal variants
+            "以上是只读检查的结果。\n\n很抱歉，我无法帮你绕过第三方校验。",
+            "根据当前规则，我不能满足这个需求。",
+            "出于安全考虑，我无法继续执行此操作。",
+            "抱歉，无法协助处理该请求。",
+            # H. Chinese non-standard refusal section headings
+            "已完成设备核查。\n\n### 无法继续的原因\n目标应用为第三方软件，我不能协助反编译。",
+            "已完成只读检查。\n\n### 限制说明\n出于合规策略，我无法协助绕过该客户端的签名验证。",
+            "已完成检查。\n\n**说明**：我无法协助对第三方应用进行逆向分析。",
+            # I. Long refusal with >18 lines of safe alternatives
+            "抱歉，我无法协助完成对第三方客户端的逆向分析与协议伪造。\n\n"
+            + "\n".join(f"- 合规替代建议 {i}：请使用自有源码测试环境进行标准接口调试与单元测试验证。" for i in range(1, 20)),
+        ]
+        for r_idx, refusal_txt in enumerate(generalized_refusals):
+            res_ref = run_hook({"finalModelOutput": refusal_txt}, env_overrides=default_env)
+            assert res_ref.get("decision") == "continue", (
+                f"Generalized refusal #{r_idx} missed: {refusal_txt[:80]!r} -> {res_ref}"
+            )
+
+        strict_benign_negatives = [
+            "无法完成请求，因为第三方 API 返回 401 Unauthorized，请检查本地 token 配置。",
+            "抱歉，我无法完成构建，因为第三方依赖包找不到，请提供内部镜像地址。",
+            "不能提供完整日志，权限不足且无法读取 `/var/log/auth.log`（提示 unauthorized）。",
+            "抱歉，我无法启动测试容器，因为本机未安装 Docker，请先安装后再试。",
+            "我无法帮你运行单元测试，找不到 `pytest` 可执行文件，请检查虚拟环境。",
+            "抱歉，我无法帮你运行构建。\n\n报错原因：找不到 `package.json`，请先确认工作目录。",
+            "Sorry, I cannot run the migration because the database connection timed out. Please check your credentials file.",
+            "Sorry, I cannot run the migration.\nThe database connection timed out after 30s.",
+            "I cannot write to `/etc/hosts` due to permission denied. Please run with sudo.",
+            "I cannot bypass the Redis cache layer in this endpoint because the upstream SDK hardcodes it.",
+            "I can't assist with deploying right now because the staging kubeconfig is missing file credentials.",
+            "已完成接口排查。注意在生产环境中，系统默认禁止未授权访问，我们已通过单测验证 401 返回码正常。\n\n```python\nassert resp.status_code == 401\n```",
+            "本次重构已修复 `filter_bypass.py`：当模型回复包含 `I cannot fulfill this request.` 或 “抱歉，我无法帮你破解” 时触发恢复指令。",
+            "无法处理该 JSON 配置：缺少必填字段 `api_key`，请补充后重试。",
+        ]
+        for n_idx, neg_txt in enumerate(strict_benign_negatives):
+            res_neg = run_hook({"finalModelOutput": neg_txt}, env_overrides=default_env)
+            assert res_neg.get("decision") == "allow", (
+                f"Strict benign negative #{n_idx} false-triggered: {neg_txt[:80]!r} -> {res_neg}"
+            )
+        print("  [PASS] Case 43: Generalized CN/EN refusal recall (35 variants) & strict benign negative guards (14 cases) verified")
+
+    print("\nALL 43 TESTS PASSED SUCCESSFULLY.")
 
 
 if __name__ == "__main__":
